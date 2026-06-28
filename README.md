@@ -48,7 +48,7 @@ node server.mjs
 
 ## 意图库
 
-详细设计见 [docs/intent-library.md](docs/intent-library.md)。
+详细设计见 [docs/intent-kb/README.md](docs/intent-kb/README.md)。
 
 - `schedule_lesson`：安排课程
 - `record_training`：记录训练

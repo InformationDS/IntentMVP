@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>教练意图识别 MVP</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <h1>教练意图识别 MVP</h1>
+            <p>LLM 负责理解意图，正则/规则只负责危险动作和异常值校验。</p>
+          </div>
+          <div class="status" id="providerStatus">未测试</div>
+        </header>
+
+        <section class="input-panel">
+          <label for="utterance">教练输入</label>
+          <textarea id="utterance" rows="5" spellcheck="false">给小王安排今天的课</textarea>
+          <div class="actions">
+            <button id="runButton" type="button">判断意图</button>
+            <button class="secondary" id="sampleButton" type="button">换个样例</button>
+          </div>
+        </section>
+
+        <section class="examples" aria-label="样例">
+          <button type="button" data-example="给小王安排今天的课">安排今天的课</button>
+          <button type="button" data-example="今天有多少节课">查询课程数量</button>
+          <button type="button" data-example="小王今天深蹲60kg 5组5次">记录训练</button>
+          <button type="button" data-example="看一下小王最近训练怎么样">查询近况</button>
+          <button type="button" data-example="取消小王今天下午的课">危险取消</button>
+          <button type="button" data-example="删掉小王上周的训练记录">危险删除</button>
+        </section>
+
+        <section class="result-grid">
+          <article class="panel">
+            <h2>Agent 判断</h2>
+            <dl class="summary" id="summary"></dl>
+          </article>
+          <article class="panel">
+            <h2>正则/规则校验</h2>
+            <div id="safety"></div>
+          </article>
+        </section>
+
+        <section class="panel">
+          <h2>结构化输出</h2>
+          <pre id="jsonOutput">{}</pre>
+        </section>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

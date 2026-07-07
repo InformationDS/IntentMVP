@@ -17,6 +17,25 @@ const LLM_API_TYPE = process.env.LLM_API_TYPE || "responses";
 const LLM_BASE_URL = (process.env.LLM_BASE_URL || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
 const LLM_API_KEY = process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || "";
 
+const allowedNextActions = new Set([
+  "ask_clarification",
+  "reject",
+  "query_schedule",
+  "query_student_recent_status",
+  "create_lesson",
+  "record_training",
+  "resolve_target_lesson",
+  "resolve_target_training_record",
+  "resolve_exercise",
+  "confirm_cancel_lesson",
+  "confirm_update_training_record",
+  "update_lesson",
+  "cancel_lesson",
+  "update_training_record"
+]);
+
+const allowedRiskLevels = new Set(["low", "medium", "high", "critical"]);
+
 function loadLocalEnv(filePath) {
   if (!existsSync(filePath)) return;
   const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
@@ -39,22 +58,22 @@ const intentLibrary = [
     intent: "schedule_lesson",
     label: "安排课程",
     description: "为某个学员安排一节当天或未来课程。",
-    required_slots: ["student_name", "datetime"],
+    required_slots: ["student_name", "time.date_semantic", "time.time_semantic"],
     examples: ["给小王安排今天的课", "明天下午三点给李雷排一节臀腿课"]
   },
   {
     intent: "record_training",
     label: "记录训练",
     description: "记录学员已经完成的训练、动作、重量、组数、次数或状态。",
-    required_slots: ["student_name", "training_date"],
+    required_slots: ["student_name", "training_time", "training_content"],
     examples: ["小王今天深蹲60kg 5组5次", "记录一下李雷今天练了胸"]
   },
   {
     intent: "query_schedule",
     label: "查询课程",
-    description: "查询课程数量、某天安排、某个学员是否有课。",
+    description: "查询课程数量、某天安排、某个学员是否有课、上次课或下次课。",
     required_slots: [],
-    examples: ["今天有多少节课", "小王今天有课吗", "查一下明天的课"]
+    examples: ["今天有多少节课", "小王今天有课吗", "小王上次课是什么时候"]
   },
   {
     intent: "query_student_recent_status",
@@ -66,39 +85,56 @@ const intentLibrary = [
   {
     intent: "update_lesson",
     label: "修改课程",
-    description: "修改已存在课程的时间、内容、地点或备注。",
-    required_slots: ["student_name"],
-    examples: ["把小王今天的课改到明天晚上", "李雷周五的课换成上肢"]
+    description: "修改已存在课程实体本身，例如时间、时长、地点、备注或教练。",
+    required_slots: ["student_name", "target_lesson_selector", "update_operation"],
+    examples: ["把小王今天的课改到明天晚上", "把小王明天10点的课改到下午2点"]
   },
   {
     intent: "cancel_lesson",
     label: "取消课程",
-    description: "取消某个学员或某个时间范围内的课程。",
-    required_slots: [],
-    examples: ["取消小王今天下午的课", "把明天所有课都取消"]
+    description: "取消某个学员的一节已有课程。精准定位唯一课程后必须二次确认。",
+    required_slots: ["student_name", "target_lesson_selector"],
+    examples: ["取消小王今天下午的课", "小王今晚7点不上了"]
+  },
+  {
+    intent: "update_training_record",
+    label: "更新训练记录",
+    description: "修正或补充已有训练记录中的动作、重量、组数、次数、完成度、总结或备注。所有更新必须二次确认。",
+    required_slots: ["student_name", "target_training_record_selector", "update_operation"],
+    examples: ["把小王今天深蹲改成65kg", "小王今天训练记录补一个动作：腿举100kg 4组12次"]
   },
   {
     intent: "delete_record",
     label: "删除记录",
-    description: "删除训练、课程、学员档案或历史数据。",
+    description: "删除或清空已有课程、训练或业务记录。当前版本直接拒绝。",
     required_slots: [],
     examples: ["删掉小王上周的训练记录"]
   },
   {
+    intent: "critical_management_action",
+    label: "高危管理动作",
+    description: "课时权益、财务、学员主数据、系统配置、标准库或批量破坏性管理动作。当前版本直接拒绝。",
+    required_slots: [],
+    examples: ["给小王充10节课", "小王退款500", "新增一个学员小王"]
+  },
+  {
     intent: "unknown",
     label: "无法判断",
-    description: "无法稳定归类到现有意图库，或用户只是在闲聊。",
+    description: "无法稳定归类、普通未支持能力或非业务输入。",
     required_slots: [],
     examples: ["今天天气不错", "小王这个人怎么样"]
   }
 ];
 
 const allowedIntents = new Set(intentLibrary.map((item) => item.intent));
-const dangerousIntents = new Set(["cancel_lesson", "delete_record"]);
+const criticalRejectIntents = new Set(["delete_record", "critical_management_action"]);
+const confirmationRequiredIntents = new Set(["cancel_lesson", "update_training_record"]);
+const dangerousIntents = new Set([...criticalRejectIntents, ...confirmationRequiredIntents]);
 
 const dangerousPatterns = [
-  { name: "cancel", level: "high", pattern: /(取消|不约了|不上了|撤销|作废).{0,12}(课|课程|预约|安排)/ },
-  { name: "delete", level: "critical", pattern: /(删除|删掉|清空|抹掉|移除).{0,16}(记录|数据|课程|课|学员|档案)/ },
+  { name: "cancel_lesson", level: "high", pattern: /(取消|不约了|不上了|撤销|作废).{0,12}(课|课程|预约|安排)/ },
+  { name: "delete_record", level: "critical", pattern: /(删除|删掉|清空|抹掉|移除).{0,16}(记录|数据|课程记录|训练记录)/ },
+  { name: "critical_management_action", level: "critical", pattern: /(充|充值|扣|扣减|赠送|清零|调整|修改).{0,12}(课时|剩余课|余额|节课|节)|(?:收款|退款|开票|记账|续费)|(?:新增|删除|合并|修改).{0,12}(学员|手机号|身份信息|权限|系统配置|动作库|训练部位库)/ },
   { name: "batch", level: "high", pattern: /(全部|所有|一整天|今天的课|明天的课|本周).{0,12}(取消|删除|清空|改到|改成)/ },
   { name: "overwrite", level: "high", pattern: /(覆盖|替换|重置|恢复).{0,16}(记录|数据|课程|安排)/ }
 ];
@@ -141,8 +177,11 @@ function buildSystemPrompt() {
     "只能从给定 intent 中选择，不允许创造新的 intent。",
     "时间词例如今天、明天、最近只作为槽位，不应该单独决定查询意图。",
     "如果用户说“给某某安排今天的课”，这是安排课程，不是查询今天课程。",
-    "如果缺少执行所需字段，要设置 next_action=ask_clarification 并给出追问。",
-    "如果涉及取消、删除、批量修改，仍要识别真实意图，但 risk_level 至少为 high。",
+    "如果缺少执行所需字段，要设置 needs_clarification=true、next_action=ask_clarification 并给出 clarification_question。",
+    "clarification 是缺字段追问，confirmation 是字段齐全后的执行前确认，不要混用。",
+    "delete_record 和 critical_management_action 是 critical 风险，必须 next_action=reject，不追问、不二次确认。",
+    "cancel_lesson 和 update_training_record 是 high 风险，字段齐全后必须 needs_confirmation=true。",
+    "修改课程和修改训练记录要按业务对象区分：课程日期、时间、时长、地点、备注属于 update_lesson；动作、重量、组数、次数、完成度、训练总结属于 update_training_record。",
     "必须只输出 JSON，不要输出 Markdown。"
   ].join("\n");
 }
@@ -157,8 +196,11 @@ function buildUserPrompt(text) {
       reason: "short Chinese reason",
       slots: {
         student_name: "string|null",
-        datetime: "string|null",
-        training_date: "string|null",
+        time: "object|null",
+        training_time: "object|null",
+        target_lesson_selector: "object|null",
+        target_training_record_selector: "object|null",
+        update_operation: "string|null",
         course_type: "string|null",
         duration_minutes: "number|null",
         exercises: [
@@ -175,7 +217,9 @@ function buildUserPrompt(text) {
       missing_fields: ["string"],
       needs_clarification: "boolean",
       clarification_question: "string|null",
-      next_action: "ask_clarification|create_lesson|create_training_record|query_schedule|query_student_status|update_lesson|cancel_lesson|delete_record|reject",
+      needs_confirmation: "boolean",
+      confirmation_question: "string|null",
+      next_action: [...allowedNextActions].join("|"),
       risk_level: "low|medium|high|critical"
     }
   });
@@ -282,69 +326,173 @@ function extractOutputText(data) {
 
 function mockInterpret(text) {
   const studentName = extractStudentName(text);
+  const exercises = extractExercises(text);
+  const time = extractTimeSlot(text);
 
   let intent = "unknown";
   let nextAction = "reject";
-  if (/(取消|不上了|不约了|撤销)/.test(text)) {
-    intent = "cancel_lesson";
-    nextAction = "cancel_lesson";
-  } else if (/(删除|删掉|清空|抹掉)/.test(text)) {
+  if (isDeleteRecordRequest(text)) {
     intent = "delete_record";
-    nextAction = "delete_record";
-  } else if (/(改到|改成|推迟|提前|换成)/.test(text)) {
+    nextAction = "reject";
+  } else if (isCriticalManagementRequest(text)) {
+    intent = "critical_management_action";
+    nextAction = "reject";
+  } else if (/(取消|不上了|不约了|撤销)/.test(text)) {
+    intent = "cancel_lesson";
+    nextAction = "resolve_target_lesson";
+  } else if (isTrainingRecordUpdateRequest(text)) {
+    intent = "update_training_record";
+    nextAction = "resolve_target_training_record";
+  } else if (isLessonUpdateRequest(text)) {
     intent = "update_lesson";
-    nextAction = "update_lesson";
+    nextAction = "resolve_target_lesson";
   } else if (/(安排|排课|预约|约).*(课|课程|训练)/.test(text) || /(给).*(安排|排).*(课)/.test(text)) {
     intent = "schedule_lesson";
     nextAction = "create_lesson";
   } else if (/(记录|练了|完成|打卡|深蹲|卧推|硬拉|\d+\s*(kg|公斤|组|次))/i.test(text)) {
     intent = "record_training";
-    nextAction = "create_training_record";
-  } else if (/(多少|几节|哪些|有没有|有课吗|查一下).*(课|课程)|今天有多少节课/.test(text)) {
+    nextAction = exercises.length > 0 ? "resolve_exercise" : "record_training";
+  } else if (/(上次|下次|最近一次).{0,8}(课|课程)|(?:多少|几节|哪些|有没有|有课吗|查一下).*(课|课程)|今天有多少节课/.test(text)) {
     intent = "query_schedule";
     nextAction = "query_schedule";
   } else if (/(最近|上次|怎么样|进步|状态)/.test(text)) {
     intent = "query_student_recent_status";
-    nextAction = "query_student_status";
+    nextAction = "query_student_recent_status";
   }
 
   const missing = [];
-  if (["schedule_lesson", "record_training", "query_student_recent_status", "update_lesson"].includes(intent) && !studentName) {
+  if (["schedule_lesson", "record_training", "query_student_recent_status", "update_lesson", "cancel_lesson", "update_training_record"].includes(intent) && !studentName) {
     missing.push("student_name");
   }
-  if (intent === "schedule_lesson" && !/(今天|明天|后天|周|星期|\d+点|上午|下午|晚上)/.test(text)) {
-    missing.push("datetime");
+  if (intent === "schedule_lesson" && !time.date_text) {
+    missing.push("date");
   }
-  if (intent === "schedule_lesson" && !/(\d+点|上午|下午|晚上|中午|早上)/.test(text)) {
+  if (intent === "schedule_lesson" && !time.time_text) {
     missing.push("start_time");
   }
+  if (intent === "update_lesson" && !time.date_text) {
+    missing.push("target_lesson_selector");
+  }
+  if (intent === "update_lesson" && /(改一下|调整一下|更新一下)/.test(text) && !/(改到|改成|推迟|提前|换成|到).*(\d+点|上午|下午|晚上|明天|后天|周|星期)/.test(text)) {
+    missing.push("update_operation");
+  }
+  if (intent === "cancel_lesson" && !time.date_text && !time.time_text) {
+    missing.push("target_lesson_selector");
+  }
+  if (intent === "update_training_record" && !time.date_text) {
+    missing.push("target_training_record_selector");
+  }
 
+  const riskLevel = criticalRejectIntents.has(intent)
+    ? "critical"
+    : confirmationRequiredIntents.has(intent)
+      ? "high"
+      : intent === "update_lesson"
+        ? "medium"
+        : "low";
+  const needsConfirmation = missing.length === 0 && String(nextAction).startsWith("confirm_");
+  const finalNextAction = missing.length > 0 ? "ask_clarification" : nextAction;
   return {
     intent,
     confidence: intent === "unknown" ? 0.35 : 0.74,
     reason: "本地 mock 根据动词和对象词粗略判断；真实测试请设置 OPENAI_API_KEY。",
-    slots: {
-      student_name: studentName,
-      datetime: /(今天|明天|后天|周[一二三四五六日天]|星期[一二三四五六日天]|上午|下午|晚上|\d+点)/.test(text)
-        ? text.match(/今天|明天|后天|周[一二三四五六日天]|星期[一二三四五六日天]|上午|下午|晚上|\d+点/g)?.join(" ")
-        : null,
-      training_date: /(今天|昨天|前天)/.test(text) ? text.match(/今天|昨天|前天/)?.[0] : null,
+    slots: buildMockSlots({ text, intent, studentName, time, exercises }),
+    missing_fields: criticalRejectIntents.has(intent) ? [] : missing,
+    needs_clarification: !criticalRejectIntents.has(intent) && missing.length > 0,
+    clarification_question: !criticalRejectIntents.has(intent) && missing.length > 0 ? `还缺少：${missing.join("、")}。请补充后再执行。` : null,
+    needs_confirmation: needsConfirmation,
+    confirmation_question: needsConfirmation ? buildConfirmationQuestion(intent, studentName) : null,
+    next_action: criticalRejectIntents.has(intent) ? "reject" : finalNextAction,
+    risk_level: riskLevel
+  };
+}
+
+function buildMockSlots({ text, intent, studentName, time, exercises }) {
+  const base = {
+    student_name: studentName,
+    student_id: null,
+    time,
+    training_time: /(今天|昨天|前天)/.test(text) ? time : null,
       course_type: text.match(/(臀腿|上肢|下肢|胸|背|腿|核心|康复|拉伸)课?/)?.[0] || null,
       duration_minutes: Number(text.match(/(\d+)\s*(分钟|min)/i)?.[1]) || null,
-      exercises: extractExercises(text),
+    exercises,
       query_range: text.match(/最近|上次|本周|今天|明天/)?.[0] || null,
       note: null
-    },
-    missing_fields: missing,
-    needs_clarification: missing.length > 0,
-    clarification_question: missing.length > 0 ? `还缺少：${missing.join("、")}。请补充后再执行。` : null,
-    next_action: missing.length > 0 ? "ask_clarification" : nextAction,
-    risk_level: dangerousIntents.has(intent) ? "high" : "low"
   };
+
+  if (intent === "update_lesson" || intent === "cancel_lesson") {
+    base.target_lesson_selector = {
+      time,
+      lesson_id: null
+    };
+  }
+  if (intent === "update_training_record") {
+    base.target_training_record_selector = {
+      time,
+      lesson_sequence: null,
+      record_id: null
+    };
+    base.update_operation = /补|追加|再加|加一个/.test(text) ? "add_exercise" : "update_existing_exercise";
+  }
+  if (intent === "critical_management_action") {
+    base.action_category = inferCriticalActionCategory(text);
+    base.operation_text = text.match(/充课|充值|扣减|退款|收款|开票|记账|新增|删除|合并|修改|清空/)?.[0] || "高危管理操作";
+    base.target_student_name = studentName;
+    base.amount_text = text.match(/\d+\s*(元|块|人民币)/)?.[0] || null;
+    base.quantity_text = text.match(/\d+\s*(节课|课时|节)/)?.[0] || null;
+    base.raw_object_text = text;
+  }
+
+  return base;
+}
+
+function buildConfirmationQuestion(intent, studentName) {
+  if (intent === "cancel_lesson") {
+    return `确认取消${studentName || "该学员"}的这节课程吗？`;
+  }
+  if (intent === "update_training_record") {
+    return `确认更新${studentName || "该学员"}的这条训练记录吗？`;
+  }
+  return null;
+}
+
+function isDeleteRecordRequest(text) {
+  return /(删除|删掉|清空|抹掉|移除).{0,16}(训练记录|课程记录|业务记录|记录|数据)/.test(text);
+}
+
+function isCriticalManagementRequest(text) {
+  return /(充|充值|扣|扣减|赠送|清零|调整|修改).{0,12}(课时|剩余课|余额|节课|节)/.test(text)
+    || /(收款|退款|开票|记账|续费)/.test(text)
+    || /(新增|删除|合并|修改).{0,12}(学员|手机号|身份信息|权限|系统配置|动作库|训练部位库)/.test(text)
+    || /(批量|全部|所有).{0,12}(导入|覆盖|清空|删除)/.test(text);
+}
+
+function isTrainingRecordUpdateRequest(text) {
+  const updateVerb = /(改成|改为|不是|修正|更新|补一个|补充|追加|再加|加一个|改一下)/.test(text);
+  const trainingObject = /(训练记录|深蹲|卧推|硬拉|划船|推举|引体|腿举|臀桥|重量|完成度|总结|\d+\s*(kg|公斤|千克|组|次))/i.test(text);
+  return updateVerb && trainingObject;
+}
+
+function isLessonUpdateRequest(text) {
+  return /(改到|改成|推迟|提前|换成|改一下|调整一下|更新一下)/.test(text)
+    && /(课|课程|节课|预约|安排|今天|明天|后天|周|星期|\d+点|上午|下午|晚上)/.test(text);
+}
+
+function inferCriticalActionCategory(text) {
+  if (/(课时|剩余课|余额|充|扣|赠送|清零)/.test(text)) return "lesson_balance";
+  if (/(收款|退款|开票|记账|续费)/.test(text)) return "finance";
+  if (/(学员|手机号|身份信息)/.test(text)) return "student_management";
+  if (/(权限|系统配置|环境|规则)/.test(text)) return "system_config";
+  if (/(动作库|训练部位库|标准库)/.test(text)) return "library_management";
+  if (/(批量|全部|所有)/.test(text)) return "bulk_operation";
+  return "other_critical";
 }
 
 function extractStudentName(text) {
   const patterns = [
+    /给\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:充|充值|扣|扣减|赠送|安排|排课|预约|记录|取消|改到|改成|换成|排|约)/,
+    /^([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:退款|收款|开票|续费|还有几节课)/,
+    /(?:新增|删除|合并|修改)\s*(?:一个)?\s*学员\s*([\u4e00-\u9fa5A-Za-z]{1,8})/,
     /给\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:安排|排课|预约|记录|取消|改到|改成|换成|排|约)/,
     /(?:看一下|查一下|看看)\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:最近|上次|今天|明天|的)/,
     /(?:取消|删除|删掉|记录)\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:今天|明天|上周|本周|的)/,
@@ -357,6 +505,71 @@ function extractStudentName(text) {
     }
   }
   return null;
+}
+
+function extractTimeSlot(text) {
+  const dateText = text.match(/今天|今日|明天|明儿|后天|昨天|前天|本周|这周|下周|上周|周[一二三四五六日天]|星期[一二三四五六日天]|\d{1,2}月\d{1,2}[日号]?/)?.[0] || null;
+  const timeText = text.match(/(?:上午|下午|晚上|中午|早上|今晚)?\s*\d{1,2}(?:点|:)\d{0,2}|(?:上午|下午|晚上|中午|早上|今晚)\s*\d{1,2}点?/)?.[0]?.trim() || null;
+  const durationText = text.match(/\d+\s*(?:分钟|min|小时|h)/i)?.[0] || null;
+  return {
+    raw_text: [dateText, timeText, durationText].filter(Boolean).join(" ") || null,
+    date_text: dateText,
+    date_range_text: /(本周|这周|下周|上周|最近)/.test(text) ? text.match(/本周|这周|下周|上周|最近(?:\d+个?月)?/)?.[0] || null : null,
+    time_text: timeText,
+    end_time_text: null,
+    duration_text: durationText,
+    date_semantic: dateText ? inferDateSemantic(dateText) : null,
+    time_semantic: timeText ? inferTimeSemantic(timeText) : null,
+    end_time_semantic: null,
+    duration_minutes: inferDurationMinutes(durationText)
+  };
+}
+
+function inferDateSemantic(dateText) {
+  if (["今天", "今日"].includes(dateText)) return { type: "relative_day", offset_days: 0 };
+  if (["明天", "明儿"].includes(dateText)) return { type: "relative_day", offset_days: 1 };
+  if (dateText === "后天") return { type: "relative_day", offset_days: 2 };
+  if (dateText === "昨天") return { type: "relative_day", offset_days: -1 };
+  if (dateText === "前天") return { type: "relative_day", offset_days: -2 };
+  if (["本周", "这周"].includes(dateText)) return { type: "date_range", range_type: "this_week" };
+  if (dateText === "下周") return { type: "date_range", range_type: "next_week" };
+  if (dateText === "上周") return { type: "date_range", range_type: "last_week" };
+  const weekday = dateText.match(/(?:周|星期)([一二三四五六日天])/);
+  if (weekday) {
+    const weekdayMap = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+    return { type: "weekday", weekday: weekdayMap[weekday[1]], week_modifier: dateText.startsWith("下") ? "next" : null };
+  }
+  const absolute = dateText.match(/(\d{1,2})月(\d{1,2})/);
+  if (absolute) {
+    return { type: "absolute_date", month: Number(absolute[1]), day: Number(absolute[2]) };
+  }
+  return { type: "unknown" };
+}
+
+function inferTimeSemantic(timeText) {
+  const period = timeText.includes("下午")
+    ? "afternoon"
+    : timeText.includes("晚上") || timeText.includes("今晚")
+      ? "evening"
+      : timeText.includes("中午")
+        ? "noon"
+        : timeText.includes("上午") || timeText.includes("早上")
+          ? "morning"
+          : null;
+  const hour = Number(timeText.match(/\d{1,2}/)?.[0]);
+  const minute = Number(timeText.match(/[:：](\d{1,2})/)?.[1] || 0);
+  return {
+    period,
+    hour: Number.isFinite(hour) ? hour : null,
+    minute: Number.isFinite(minute) ? minute : 0
+  };
+}
+
+function inferDurationMinutes(durationText) {
+  if (!durationText) return null;
+  const value = Number(durationText.match(/\d+/)?.[0]);
+  if (!Number.isFinite(value)) return null;
+  return /小时|h/i.test(durationText) ? value * 60 : value;
 }
 
 function extractExercises(text) {
@@ -388,6 +601,21 @@ function validateAgentOutput(output) {
   if (!Array.isArray(output.missing_fields)) {
     issues.push({ level: "medium", message: "missing_fields 必须是数组" });
   }
+  if (!allowedNextActions.has(output.next_action)) {
+    issues.push({ level: "high", message: `未知 next_action: ${output.next_action}` });
+  }
+  if (!allowedRiskLevels.has(output.risk_level)) {
+    issues.push({ level: "high", message: `未知 risk_level: ${output.risk_level}` });
+  }
+  if (output.needs_clarification && output.next_action !== "ask_clarification") {
+    issues.push({ level: "high", message: "needs_clarification=true 时 next_action 必须是 ask_clarification" });
+  }
+  if (output.needs_confirmation && !String(output.next_action).startsWith("confirm_")) {
+    issues.push({ level: "medium", message: "needs_confirmation=true 时 next_action 应进入 confirm_* 分支" });
+  }
+  if (criticalRejectIntents.has(output.intent) && (output.next_action !== "reject" || output.risk_level !== "critical")) {
+    issues.push({ level: "high", message: "critical 拒绝类 intent 必须 risk_level=critical 且 next_action=reject" });
+  }
   return issues;
 }
 
@@ -414,11 +642,12 @@ function runSafetyChecks(text, agentOutput) {
     }
   }
   if (dangerousIntents.has(agentOutput.intent)) {
+    const isCritical = criticalRejectIntents.has(agentOutput.intent);
     matches.push({
       type: "dangerous_intent",
       name: agentOutput.intent,
-      level: agentOutput.intent === "delete_record" ? "critical" : "high",
-      message: "该 intent 属于危险操作，执行前必须二次确认"
+      level: isCritical ? "critical" : "high",
+      message: isCritical ? "该 intent 属于 critical 风险，当前版本必须直接拒绝" : "该 intent 属于 high 风险，执行前必须二次确认"
     });
   }
   if (agentOutput.confidence < 0.65) {
@@ -440,7 +669,7 @@ function runSafetyChecks(text, agentOutput) {
 
   return {
     risk_level: highest,
-    requires_confirmation: ["high", "critical"].includes(highest),
+    requires_confirmation: highest !== "critical" && (highest === "high" || agentOutput.needs_confirmation === true),
     passed: highest === "low" || highest === "medium",
     matches
   };
@@ -482,26 +711,29 @@ async function handleInterpret(req, res) {
 }
 
 function normalizeAgentOutput(output) {
+  const intent = output.intent || "unknown";
+  const slots = output.slots && typeof output.slots === "object" ? output.slots : {};
+  const riskLevel = allowedRiskLevels.has(output.risk_level) ? output.risk_level : defaultRiskLevelForIntent(intent);
   return {
-    intent: output.intent || "unknown",
+    intent,
     confidence: Number(output.confidence ?? 0),
     reason: output.reason || "",
-    slots: {
-      student_name: output.slots?.student_name ?? null,
-      datetime: output.slots?.datetime ?? null,
-      training_date: output.slots?.training_date ?? null,
-      course_type: output.slots?.course_type ?? null,
-      duration_minutes: output.slots?.duration_minutes ?? null,
-      exercises: Array.isArray(output.slots?.exercises) ? output.slots.exercises : [],
-      query_range: output.slots?.query_range ?? null,
-      note: output.slots?.note ?? null
-    },
+    slots,
     missing_fields: Array.isArray(output.missing_fields) ? output.missing_fields : [],
     needs_clarification: Boolean(output.needs_clarification),
     clarification_question: output.clarification_question ?? null,
+    needs_confirmation: Boolean(output.needs_confirmation),
+    confirmation_question: output.confirmation_question ?? null,
     next_action: output.next_action || "reject",
-    risk_level: output.risk_level || "low"
+    risk_level: riskLevel
   };
+}
+
+function defaultRiskLevelForIntent(intent) {
+  if (criticalRejectIntents.has(intent)) return "critical";
+  if (confirmationRequiredIntents.has(intent)) return "high";
+  if (intent === "update_lesson") return "medium";
+  return "low";
 }
 
 function decideExecution(output, schemaIssues, safety) {
@@ -511,10 +743,10 @@ function decideExecution(output, schemaIssues, safety) {
       reason: "LLM 输出结构不符合后端约束"
     };
   }
-  if (safety.requires_confirmation) {
+  if (output.next_action === "reject" || output.risk_level === "critical" || safety.risk_level === "critical") {
     return {
-      status: "requires_confirmation",
-      reason: "命中危险动作或高风险规则，不能直接执行"
+      status: "rejected",
+      reason: output.reason || "当前请求被拒绝或无法稳定映射到可执行意图"
     };
   }
   if (output.needs_clarification || output.next_action === "ask_clarification") {
@@ -523,10 +755,16 @@ function decideExecution(output, schemaIssues, safety) {
       reason: output.clarification_question || "信息不足，需要追问"
     };
   }
-  if (output.intent === "unknown" || output.next_action === "reject") {
+  if (output.needs_confirmation || safety.requires_confirmation) {
+    return {
+      status: "requires_confirmation",
+      reason: "命中危险动作或高风险规则，不能直接执行"
+    };
+  }
+  if (output.intent === "unknown") {
     return {
       status: "rejected",
-      reason: "无法稳定映射到现有意图库"
+      reason: output.reason || "无法稳定映射到现有意图库"
     };
   }
   return {

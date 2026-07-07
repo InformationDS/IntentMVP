@@ -84,7 +84,7 @@ RPE
 | 把小王明天10点的课改到下午2点 | `update_lesson` | 修改单节课程时间，后端根据原日期解析“下午2点”。 |
 | 把小王今天深蹲改成65kg | `update_training_record` | 修改已有训练记录里的动作明细。 |
 | 小王昨天那节课卧推不是60kg，是65kg | `update_training_record` | “课”只是定位训练记录。 |
-| 把小王今天那节课改一下 | `unknown` 或原 pending intent 追问 | 对象不明确，不能只凭“改”猜。 |
+| 把小王今天那节课改一下 | `update_lesson` | 已明确是修改课程，但缺少具体修改内容，应追问澄清。 |
 | 取消小王今天下午3点的课 | `cancel_lesson` | 取消单节课程，必须二次确认。 |
 | 取消明天所有课 | `cancel_lesson` 但应追问/拒绝 | MVP 只支持取消单节课程，不支持批量取消。 |
 | 删除小王今天的训练记录 | `delete_record` | critical 高危意图，当前版本直接拒绝执行。 |

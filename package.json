@@ -6,7 +6,10 @@
   "scripts": {
     "start": "node server.mjs",
     "dev": "node server.mjs",
-    "check": "node --check server.mjs"
+    "check": "node --check server.mjs",
+    "lint:intent-kb": "node scripts/lint-intent-kb.mjs",
+    "generate:intent-evals": "node scripts/generate-intent-eval-cases.mjs",
+    "eval:intent-kb": "node scripts/eval-intent-kb.mjs"
   },
   "engines": {
     "node": ">=20"

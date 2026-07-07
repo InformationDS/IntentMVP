@@ -9,7 +9,8 @@
     "check": "node --check server.mjs",
     "lint:intent-kb": "node scripts/lint-intent-kb.mjs",
     "generate:intent-evals": "node scripts/generate-intent-eval-cases.mjs",
-    "eval:intent-kb": "node scripts/eval-intent-kb.mjs"
+    "eval:intent-kb": "node scripts/eval-intent-kb.mjs",
+    "smoke:e2e": "node scripts/smoke-e2e.mjs"
   },
   "engines": {
     "node": ">=20"

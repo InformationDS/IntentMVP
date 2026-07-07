@@ -1,6 +1,6 @@
 # Intent KB Eval Report
 
-Generated: 2026-07-07T06:43:28.738Z
+Generated: 2026-07-07T11:25:02.623Z
 Mode: llm
 Model: mimo-v2.5
 API type: chat_completions

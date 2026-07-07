@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -16,6 +17,9 @@ const MODEL = process.env.LLM_MODEL || "gpt-4.1-mini";
 const LLM_API_TYPE = process.env.LLM_API_TYPE || "responses";
 const LLM_BASE_URL = (process.env.LLM_BASE_URL || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
 const LLM_API_KEY = process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || "";
+const REQUIRE_REAL_LLM = process.env.REQUIRE_REAL_LLM === "1";
+
+const pendingActions = new Map();
 
 const allowedNextActions = new Set([
   "ask_clarification",
@@ -145,6 +149,33 @@ const valuePatterns = [
   { name: "suspicious_duration", pattern: /(\d{4,})\s*(分钟|min)/i, message: "课程时长异常，需要确认" }
 ];
 
+const mockData = {
+  students: [
+    { id: "stu_xw", name: "小王" },
+    { id: "stu_ll", name: "李雷" },
+    { id: "stu_lj", name: "丽姐" }
+  ],
+  lessons: [
+    { id: "lesson_xw_today_1500", student_id: "stu_xw", student_name: "小王", date_text: "今天", time_text: "下午3点", start_label: "今天 15:00", end_label: "今天 16:00", status: "scheduled" },
+    { id: "lesson_xw_today_1900", student_id: "stu_xw", student_name: "小王", date_text: "今天", time_text: "晚上7点", start_label: "今天 19:00", end_label: "今天 20:00", status: "scheduled" },
+    { id: "lesson_xw_tomorrow_1000", student_id: "stu_xw", student_name: "小王", date_text: "明天", time_text: "上午10点", start_label: "明天 10:00", end_label: "明天 11:00", status: "scheduled" },
+    { id: "lesson_ll_tomorrow_1500", student_id: "stu_ll", student_name: "李雷", date_text: "明天", time_text: "下午3点", start_label: "明天 15:00", end_label: "明天 16:00", status: "scheduled" },
+    { id: "lesson_lj_friday_1000", student_id: "stu_lj", student_name: "丽姐", date_text: "周五", time_text: "上午10点", start_label: "周五 10:00", end_label: "周五 11:00", status: "scheduled" }
+  ],
+  trainingRecords: [
+    { id: "tr_xw_today", student_id: "stu_xw", student_name: "小王", date_text: "今天", summary: "下肢训练完成度较好", exercises: [{ id: "ex_squat_1", name: "深蹲", weight_kg: 60, sets: 5, reps: 5 }, { id: "ex_bench_1", name: "卧推", weight_kg: 40, sets: 4, reps: 8 }] },
+    { id: "tr_xw_yesterday", student_id: "stu_xw", student_name: "小王", date_text: "昨天", summary: "上肢训练", exercises: [{ id: "ex_bench_2", name: "卧推", weight_kg: 60, sets: 4, reps: 8 }] },
+    { id: "tr_lj_0622", student_id: "stu_lj", student_name: "丽姐", date_text: "6.22", summary: "上肢训练", exercises: [{ id: "ex_row_1", name: "坐姿划船", weight_kg: 30, sets: 4, reps: 12 }] }
+  ],
+  exerciseLibrary: [
+    { id: "std_squat", name: "深蹲", aliases: ["深蹲"] },
+    { id: "std_bench_press", name: "卧推", aliases: ["卧推"] },
+    { id: "std_leg_press", name: "腿举", aliases: ["腿举"] },
+    { id: "std_row", name: "坐姿划船", aliases: ["划船", "坐姿划船"] },
+    { id: "std_deadlift", name: "硬拉", aliases: ["硬拉"] }
+  ]
+};
+
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -227,6 +258,9 @@ function buildUserPrompt(text) {
 
 async function callLlm(text) {
   if (!LLM_API_KEY) {
+    if (REQUIRE_REAL_LLM) {
+      throw new Error("REQUIRE_REAL_LLM=1 but LLM_API_KEY/OPENAI_API_KEY is not configured");
+    }
     return {
       provider: "mock",
       output: mockInterpret(text),
@@ -669,7 +703,7 @@ function runSafetyChecks(text, agentOutput) {
 
   return {
     risk_level: highest,
-    requires_confirmation: highest !== "critical" && (highest === "high" || agentOutput.needs_confirmation === true),
+    requires_confirmation: highest !== "critical" && (highest === "high" || confirmationRequiredIntents.has(agentOutput.intent)),
     passed: highest === "low" || highest === "medium",
     matches
   };
@@ -683,9 +717,11 @@ async function handleInterpret(req, res) {
     }
 
     const llm = await callLlm(text.trim());
-    const output = normalizeAgentOutput(llm.output);
+    const output = normalizeAgentOutput(llm.output, text.trim());
     const schemaIssues = validateAgentOutput(output);
     const safety = runSafetyChecks(text.trim(), output);
+    const mockContext = buildMockContext(text.trim(), output);
+    const executionDecision = decideExecution(output, schemaIssues, safety, mockContext);
     const result = {
       input: text.trim(),
       timestamp: new Date().toISOString(),
@@ -697,9 +733,11 @@ async function handleInterpret(req, res) {
       agent_output: output,
       schema_issues: schemaIssues,
       safety,
-      execution_decision: decideExecution(output, schemaIssues, safety)
+      mock_context: mockContext,
+      execution_decision: executionDecision
     };
 
+    registerPendingAction(result);
     await persistEvent(result);
     return jsonResponse(res, 200, result);
   } catch (error) {
@@ -710,13 +748,55 @@ async function handleInterpret(req, res) {
   }
 }
 
-function normalizeAgentOutput(output) {
-  const intent = output.intent || "unknown";
+async function handleConfirm(req, res) {
+  try {
+    const body = await readJson(req);
+    const confirmed = body.confirmed === true;
+    const originalResult = body.original_result && typeof body.original_result === "object" ? body.original_result : null;
+    const actionToken = body.action_token || originalResult?.execution_decision?.action_token || null;
+    const pending = actionToken ? pendingActions.get(actionToken) : null;
+    const action = pending || buildPendingActionFromResult(originalResult);
+
+    if (!action) {
+      return jsonResponse(res, 400, {
+        status: "blocked",
+        error: "No pending action found. Submit a requires_confirmation result or a valid action_token."
+      });
+    }
+
+    if (!confirmed) {
+      if (actionToken) pendingActions.delete(actionToken);
+      return jsonResponse(res, 200, {
+        status: "cancelled_by_user",
+        action_token: actionToken,
+        message: "用户已取消执行。",
+        action
+      });
+    }
+
+    if (actionToken) pendingActions.delete(actionToken);
+    return jsonResponse(res, 200, {
+      status: "executed",
+      action_token: actionToken,
+      executed_at: new Date().toISOString(),
+      message: "已完成 mock 执行；没有写入真实数据库。",
+      result: buildMockExecutionResult(action),
+      action
+    });
+  } catch (error) {
+    return jsonResponse(res, 500, { status: "blocked", error: error.message });
+  }
+}
+
+function normalizeAgentOutput(output, text = "") {
+  const intent = normalizeIntent(output.intent || "unknown", text);
   const slots = output.slots && typeof output.slots === "object" ? output.slots : {};
-  const riskLevel = allowedRiskLevels.has(output.risk_level) ? output.risk_level : defaultRiskLevelForIntent(intent);
+  const riskLevel = normalizeRiskLevel(intent, output.risk_level);
+  const nextAction = normalizeNextAction(intent, output.next_action, output);
+  const confidence = Number(output.confidence ?? 0);
   return {
     intent,
-    confidence: Number(output.confidence ?? 0),
+    confidence: Number.isFinite(confidence) ? confidence : 0.5,
     reason: output.reason || "",
     slots,
     missing_fields: Array.isArray(output.missing_fields) ? output.missing_fields : [],
@@ -724,9 +804,42 @@ function normalizeAgentOutput(output) {
     clarification_question: output.clarification_question ?? null,
     needs_confirmation: Boolean(output.needs_confirmation),
     confirmation_question: output.confirmation_question ?? null,
-    next_action: output.next_action || "reject",
+    next_action: nextAction,
     risk_level: riskLevel
   };
+}
+
+function normalizeIntent(intent, text) {
+  if (allowedIntents.has(intent)) return intent;
+  if (isDeleteRecordRequest(text)) return "delete_record";
+  if (isCriticalManagementRequest(text)) return "critical_management_action";
+  if (/(取消|不上了|不约了|撤销)/.test(text)) return "cancel_lesson";
+  if (isTrainingRecordUpdateRequest(text)) return "update_training_record";
+  if (isLessonUpdateRequest(text)) return "update_lesson";
+  return "unknown";
+}
+
+function normalizeRiskLevel(intent, riskLevel) {
+  if (criticalRejectIntents.has(intent)) return "critical";
+  if (confirmationRequiredIntents.has(intent)) return "high";
+  if (intent === "update_lesson") return "medium";
+  if (allowedRiskLevels.has(riskLevel)) return riskLevel;
+  return defaultRiskLevelForIntent(intent);
+}
+
+function normalizeNextAction(intent, nextAction, output) {
+  if (allowedNextActions.has(nextAction)) return nextAction;
+  if (intent === "update_lesson" && nextAction === "confirm_update_lesson") return "resolve_target_lesson";
+  if (intent === "critical_management_action" || intent === "delete_record") return "reject";
+  if (output.needs_clarification) return "ask_clarification";
+  if (intent === "schedule_lesson") return "create_lesson";
+  if (intent === "record_training") return "resolve_exercise";
+  if (intent === "query_schedule") return "query_schedule";
+  if (intent === "query_student_recent_status") return "query_student_recent_status";
+  if (intent === "update_lesson") return "resolve_target_lesson";
+  if (intent === "cancel_lesson") return "resolve_target_lesson";
+  if (intent === "update_training_record") return "resolve_target_training_record";
+  return "reject";
 }
 
 function defaultRiskLevelForIntent(intent) {
@@ -736,41 +849,341 @@ function defaultRiskLevelForIntent(intent) {
   return "low";
 }
 
-function decideExecution(output, schemaIssues, safety) {
+function buildMockContext(text, output) {
+  const student = findStudent(output.slots?.student_name || output.slots?.target_student_name || extractStudentName(text));
+  const context = {
+    student,
+    lesson_match: null,
+    training_record_match: null,
+    exercise_matches: [],
+    notes: []
+  };
+
+  if (["cancel_lesson", "update_lesson"].includes(output.intent)) {
+    const selector = output.slots?.target_lesson_selector;
+    context.lesson_match = matchLessons(student, firstTimeLike(selector?.time, selector, output.slots?.time, extractTimeSlot(text)));
+  }
+
+  if (output.intent === "update_training_record") {
+    const selector = output.slots?.target_training_record_selector;
+    context.training_record_match = matchTrainingRecords(student, firstTimeLike(selector?.time, selector, output.slots?.training_time, output.slots?.time, extractTimeSlot(text)));
+  }
+
+  if (["record_training", "update_training_record", "query_student_recent_status"].includes(output.intent)) {
+    context.exercise_matches = matchExercises(text, output);
+  }
+
+  if (!student && output.slots?.student_name) {
+    context.notes.push(`mock 数据中没有找到学员：${output.slots.student_name}`);
+  }
+
+  return context;
+}
+
+function findStudent(name) {
+  if (!name) return null;
+  return mockData.students.find((student) => student.name === name) || null;
+}
+
+function firstTimeLike(...values) {
+  return values.find((value) => getDateText(value) || getTimeText(value)) || null;
+}
+
+function matchLessons(student, timeSlot) {
+  if (!student) return { status: "not_checked", matches: [], reason: "缺少可匹配的学员" };
+  const dateText = getDateText(timeSlot);
+  const timeText = normalizeTimeText(getTimeText(timeSlot));
+  let matches = mockData.lessons.filter((lesson) => lesson.student_id === student.id && lesson.status === "scheduled");
+
+  if (dateText) {
+    matches = matches.filter((lesson) => lesson.date_text === dateText);
+  }
+  if (timeText) {
+    matches = matches.filter((lesson) => normalizeTimeText(lesson.time_text) === timeText);
+  }
+
+  if (matches.length === 0) return { status: "not_found", matches, reason: "mock 数据中没有定位到课程" };
+  if (matches.length > 1) return { status: "ambiguous", matches, reason: "mock 数据中匹配到多节课程" };
+  return { status: "unique", matches, reason: "mock 数据中唯一定位到课程" };
+}
+
+function matchTrainingRecords(student, timeSlot) {
+  if (!student) return { status: "not_checked", matches: [], reason: "缺少可匹配的学员" };
+  const dateText = getDateText(timeSlot);
+  let matches = mockData.trainingRecords.filter((record) => record.student_id === student.id);
+  if (dateText) {
+    matches = matches.filter((record) => record.date_text === dateText);
+  }
+  if (matches.length === 0) return { status: "not_found", matches, reason: "mock 数据中没有定位到训练记录" };
+  if (matches.length > 1) return { status: "ambiguous", matches, reason: "mock 数据中匹配到多条训练记录" };
+  return { status: "unique", matches, reason: "mock 数据中唯一定位到训练记录" };
+}
+
+function getDateText(timeSlot) {
+  if (!timeSlot || typeof timeSlot !== "object") return null;
+  if (typeof timeSlot.date_text === "string") return timeSlot.date_text;
+  if (typeof timeSlot.date_semantic === "string") return timeSlot.date_semantic;
+  if (typeof timeSlot.date_semantic?.raw_text === "string") return timeSlot.date_semantic.raw_text;
+  if (timeSlot.date_semantic?.type === "relative_day") {
+    if (timeSlot.date_semantic.offset_days === 0) return "今天";
+    if (timeSlot.date_semantic.offset_days === 1) return "明天";
+    if (timeSlot.date_semantic.offset_days === -1) return "昨天";
+  }
+  return null;
+}
+
+function getTimeText(timeSlot) {
+  if (!timeSlot || typeof timeSlot !== "object") return null;
+  if (typeof timeSlot.time_text === "string") return timeSlot.time_text;
+  if (typeof timeSlot.time_semantic === "string") return timeSlot.time_semantic;
+  if (typeof timeSlot.time_semantic?.raw_text === "string") return timeSlot.time_semantic.raw_text;
+  if (typeof timeSlot.time_semantic?.hour === "number") {
+    const period = timeSlot.time_semantic.period === "afternoon" ? "下午" : timeSlot.time_semantic.period === "evening" ? "晚上" : timeSlot.time_semantic.period === "morning" ? "上午" : "";
+    return `${period}${timeSlot.time_semantic.hour}点`;
+  }
+  return null;
+}
+
+function matchExercises(text, output) {
+  const rawNames = new Set();
+  for (const item of output.slots?.exercises || []) {
+    if (item?.name) rawNames.add(item.name);
+  }
+  const explicitNames = ["深蹲", "卧推", "硬拉", "划船", "坐姿划船", "腿举", "臀桥"];
+  for (const name of explicitNames) {
+    if (text.includes(name)) rawNames.add(name);
+  }
+  const selector = output.slots?.target_exercise_selector?.exercise_raw_name || output.slots?.new_exercise?.raw_name || output.slots?.direct_answer_query?.exercise_raw_name;
+  if (selector) rawNames.add(selector);
+
+  return [...rawNames].map((rawName) => {
+    const matches = mockData.exerciseLibrary.filter((exercise) => exercise.name === rawName || exercise.aliases.includes(rawName));
+    return {
+      raw_name: rawName,
+      status: matches.length === 1 ? "matched" : matches.length > 1 ? "ambiguous" : "unmatched",
+      matches
+    };
+  });
+}
+
+function normalizeTimeText(value) {
+  if (!value) return null;
+  return value.replace(/\s+/g, "").replace("今晚", "晚上");
+}
+
+function decideExecution(output, schemaIssues, safety, mockContext) {
   if (schemaIssues.some((issue) => issue.level === "critical" || issue.level === "high")) {
     return {
       status: "blocked",
       reason: "LLM 输出结构不符合后端约束"
     };
   }
-  if (output.next_action === "reject" || output.risk_level === "critical" || safety.risk_level === "critical") {
+
+  const unsupportedHighRisk = safety.matches.some((item) => ["batch", "overwrite"].includes(item.name));
+  if (output.next_action === "reject" || output.risk_level === "critical" || safety.risk_level === "critical" || unsupportedHighRisk) {
     return {
       status: "rejected",
-      reason: output.reason || "当前请求被拒绝或无法稳定映射到可执行意图"
+      reason: unsupportedHighRisk ? "当前 MVP 不支持批量或覆盖类高风险动作" : output.reason || "当前请求被拒绝或无法稳定映射到可执行意图"
     };
   }
-  if (output.needs_clarification || output.next_action === "ask_clarification") {
+
+  const mockBlock = buildMockBlockingDecision(output, mockContext);
+  if (mockBlock) return mockBlock;
+
+  if ((output.needs_clarification || output.next_action === "ask_clarification") && !confirmationRequiredIntents.has(output.intent)) {
     return {
       status: "ask_clarification",
-      reason: output.clarification_question || "信息不足，需要追问"
+      reason: output.clarification_question || "信息不足，需要追问",
+      clarification_question: output.clarification_question || "请补充缺失信息。"
     };
   }
-  if (output.needs_confirmation || safety.requires_confirmation) {
-    return {
-      status: "requires_confirmation",
-      reason: "命中危险动作或高风险规则，不能直接执行"
-    };
+
+  if (confirmationRequiredIntents.has(output.intent) || safety.requires_confirmation) {
+    return buildConfirmationDecision(output, mockContext);
   }
+
   if (output.intent === "unknown") {
     return {
       status: "rejected",
       reason: output.reason || "无法稳定映射到现有意图库"
     };
   }
+
   return {
     status: "ready",
-    reason: "可以交给后端工具执行或写入数据库"
+    reason: "可以交给后端工具执行或写入数据库",
+    preview: buildReadyPreview(output, mockContext)
   };
+}
+
+function buildMockBlockingDecision(output, mockContext) {
+  if (output.intent === "cancel_lesson" || output.intent === "update_lesson") {
+    const match = mockContext.lesson_match;
+    if (match?.status === "not_checked") {
+      return {
+        status: "ask_clarification",
+        reason: match.reason,
+        clarification_question: output.clarification_question || "请补充学员和课程定位信息。"
+      };
+    }
+    if (match?.status === "not_found") {
+      return {
+        status: "ask_clarification",
+        reason: match.reason,
+        clarification_question: "没有找到对应课程。请补充更明确的日期或时间。"
+      };
+    }
+    if (match?.status === "ambiguous") {
+      return {
+        status: "ask_clarification",
+        reason: match.reason,
+        clarification_question: `匹配到多节课程：${formatLessonOptions(match.matches)}。请说明要处理哪一节。`
+      };
+    }
+  }
+
+  if (output.intent === "update_training_record") {
+    const match = mockContext.training_record_match;
+    if (match?.status === "not_checked") {
+      return {
+        status: "ask_clarification",
+        reason: match.reason,
+        clarification_question: output.clarification_question || "请补充学员和训练记录定位信息。"
+      };
+    }
+    if (match?.status === "not_found") {
+      return {
+        status: "ask_clarification",
+        reason: match.reason,
+        clarification_question: "没有找到对应训练记录。请补充训练日期或课程信息。"
+      };
+    }
+    if (match?.status === "ambiguous") {
+      return {
+        status: "ask_clarification",
+        reason: match.reason,
+        clarification_question: "匹配到多条训练记录，请补充日期或课程序号。"
+      };
+    }
+  }
+
+  const unmatchedExercise = mockContext.exercise_matches.find((item) => item.status !== "matched");
+  if (["record_training", "update_training_record", "query_student_recent_status"].includes(output.intent) && unmatchedExercise) {
+    return {
+      status: "ask_clarification",
+      reason: "动作库无法唯一匹配",
+      clarification_question: `动作“${unmatchedExercise.raw_name}”无法唯一匹配，请补充标准动作名称。`
+    };
+  }
+
+  return null;
+}
+
+function buildConfirmationDecision(output, mockContext) {
+  const action = buildActionPreview(output, mockContext);
+  const actionToken = randomUUID();
+  return {
+    status: "requires_confirmation",
+    reason: "该动作需要执行前二次确认",
+    action_token: actionToken,
+    confirmation_question: action.confirmation_question,
+    preview: action.preview,
+    action
+  };
+}
+
+function buildActionPreview(output, mockContext) {
+  if (output.intent === "cancel_lesson") {
+    const lesson = mockContext.lesson_match?.matches?.[0] || null;
+    return {
+      type: "cancel_lesson",
+      next_action: "cancel_lesson",
+      target: lesson,
+      confirmation_question: output.confirmation_question || `确认取消${lesson ? `${lesson.student_name} ${lesson.start_label}-${lesson.end_label}` : "这节课程"}吗？`,
+      preview: lesson ? `将取消 ${lesson.student_name} ${lesson.start_label}-${lesson.end_label} 的课程。` : "将取消匹配到的课程。"
+    };
+  }
+
+  if (output.intent === "update_training_record") {
+    const record = mockContext.training_record_match?.matches?.[0] || null;
+    return {
+      type: "update_training_record",
+      next_action: "update_training_record",
+      target: record,
+      update_operation: output.slots?.update_operation || null,
+      confirmation_question: output.confirmation_question || `确认更新${record ? `${record.student_name}${record.date_text}` : "这条"}训练记录吗？`,
+      preview: record ? `将更新 ${record.student_name} ${record.date_text} 的训练记录。` : "将更新匹配到的训练记录。"
+    };
+  }
+
+  return {
+    type: output.intent,
+    next_action: output.next_action,
+    target: null,
+    confirmation_question: output.confirmation_question || "确认执行该动作吗？",
+    preview: "将执行需要确认的动作。"
+  };
+}
+
+function buildReadyPreview(output, mockContext) {
+  if (output.intent === "query_schedule") return "将查询 mock 课程安排并返回结构化结果。";
+  if (output.intent === "query_student_recent_status") return "将查询 mock 学员近期训练状态。";
+  if (output.intent === "schedule_lesson") return "将创建一条 mock 课程预约。";
+  if (output.intent === "record_training") return "将创建一条 mock 训练记录。";
+  if (output.intent === "update_lesson") {
+    const lesson = mockContext.lesson_match?.matches?.[0];
+    return lesson ? `将修改 ${lesson.student_name} ${lesson.start_label}-${lesson.end_label} 的课程。` : "将修改匹配到的课程。";
+  }
+  return "可以模拟执行。";
+}
+
+function registerPendingAction(result) {
+  const actionToken = result.execution_decision?.action_token;
+  const action = result.execution_decision?.action;
+  if (!actionToken || !action) return;
+  pendingActions.set(actionToken, {
+    ...action,
+    original_input: result.input,
+    created_at: result.timestamp
+  });
+}
+
+function buildPendingActionFromResult(result) {
+  if (!result || result.execution_decision?.status !== "requires_confirmation") return null;
+  return result.execution_decision.action || {
+    type: result.agent_output?.intent,
+    next_action: result.agent_output?.next_action,
+    target: null,
+    preview: result.execution_decision.preview,
+    confirmation_question: result.execution_decision.confirmation_question
+  };
+}
+
+function buildMockExecutionResult(action) {
+  if (action.type === "cancel_lesson") {
+    return {
+      operation: "cancel_lesson",
+      lesson_id: action.target?.id || null,
+      status_after: "cancelled",
+      persisted: false
+    };
+  }
+  if (action.type === "update_training_record") {
+    return {
+      operation: "update_training_record",
+      training_record_id: action.target?.id || null,
+      update_operation: action.update_operation || null,
+      persisted: false
+    };
+  }
+  return {
+    operation: action.type || "unknown",
+    persisted: false
+  };
+}
+
+function formatLessonOptions(lessons) {
+  return lessons.map((lesson, index) => `${index + 1}. ${lesson.start_label}-${lesson.end_label}`).join("；");
 }
 
 async function persistEvent(result) {
@@ -808,6 +1221,10 @@ async function handleStatic(req, res) {
 const server = createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/api/interpret") {
     await handleInterpret(req, res);
+    return;
+  }
+  if (req.method === "POST" && req.url === "/api/confirm") {
+    await handleConfirm(req, res);
     return;
   }
   if (req.method === "GET") {

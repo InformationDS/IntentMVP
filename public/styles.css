@@ -86,6 +86,69 @@ p {
   padding: 18px;
 }
 
+.decision-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 14px 0;
+  border-left: 6px solid var(--line);
+}
+
+.decision-panel p {
+  display: grid;
+  gap: 6px;
+}
+
+.state-label {
+  width: fit-content;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.decision-preview {
+  color: var(--muted);
+}
+
+.state-ready {
+  border-left-color: var(--ok);
+}
+
+.state-ready .state-label {
+  color: var(--ok);
+  background: #edf8f1;
+}
+
+.state-ask_clarification,
+.state-requires_confirmation {
+  border-left-color: var(--warning);
+}
+
+.state-ask_clarification .state-label,
+.state-requires_confirmation .state-label {
+  color: var(--warning);
+  background: #fff7e0;
+}
+
+.state-rejected,
+.state-blocked {
+  border-left-color: var(--danger);
+}
+
+.state-rejected .state-label,
+.state-blocked .state-label {
+  color: var(--danger);
+  background: #fff0ee;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 label {
   display: block;
   font-weight: 700;
@@ -173,6 +236,10 @@ button.secondary:hover,
   margin: 0;
 }
 
+.summary.compact {
+  grid-template-columns: 136px minmax(0, 1fr);
+}
+
 dt {
   color: var(--muted);
 }
@@ -216,6 +283,17 @@ dd {
   gap: 8px;
 }
 
+#schemaIssues,
+#slotsSummary {
+  min-height: 74px;
+}
+
+details summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
 pre {
   overflow: auto;
   margin: 0;
@@ -235,7 +313,8 @@ pre {
   }
 
   .topbar,
-  .result-grid {
+  .result-grid,
+  .decision-panel {
     display: block;
   }
 
@@ -250,5 +329,9 @@ pre {
 
   .summary {
     grid-template-columns: 1fr;
+  }
+
+  .confirm-actions {
+    margin-top: 14px;
   }
 }

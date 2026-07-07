@@ -80,6 +80,12 @@
 注意：
 
 ```text
+出现“改到、推迟、提前、挪到”等课程时间修改表达时，即使原课程定位不完整，也应先识别为 update_lesson，再通过 ask_clarification 追问原课程定位或缺失字段。
+```
+
+注意：
+
+```text
 delete_record 和 critical_management_action 虽然拒绝执行，但仍然是可识别高危 intent，不是 unknown。
 ```
 

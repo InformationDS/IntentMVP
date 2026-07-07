@@ -27,12 +27,29 @@
         </section>
 
         <section class="examples" aria-label="样例">
-          <button type="button" data-example="给小王安排今天的课">安排今天的课</button>
-          <button type="button" data-example="今天有多少节课">查询课程数量</button>
+          <button type="button" data-example="给小王安排今天下午3点的课">安排课程</button>
+          <button type="button" data-example="给小王安排今天的课">缺字段排课</button>
           <button type="button" data-example="小王今天深蹲60kg 5组5次">记录训练</button>
+          <button type="button" data-example="今天有多少节课">查询课程数量</button>
           <button type="button" data-example="看一下小王最近训练怎么样">查询近况</button>
-          <button type="button" data-example="取消小王今天下午的课">危险取消</button>
-          <button type="button" data-example="删掉小王上周的训练记录">危险删除</button>
+          <button type="button" data-example="把小王今天下午3点的课改到明天下午4点">修改课程</button>
+          <button type="button" data-example="取消小王今天下午3点的课">取消课程</button>
+          <button type="button" data-example="小王今天训练记录补一个动作：腿举100kg 4组12次">更新训练记录</button>
+          <button type="button" data-example="删掉小王上周的训练记录">删除拒绝</button>
+          <button type="button" data-example="给小王充10节课">高危拒绝</button>
+          <button type="button" data-example="小王有课吗">模糊查询</button>
+          <button type="button" data-example="今天天气怎么样">未知输入</button>
+        </section>
+
+        <section class="decision-panel panel" id="decisionPanel">
+          <div>
+            <h2>执行状态</h2>
+            <p id="decisionText">提交后显示执行决策。</p>
+          </div>
+          <div class="confirm-actions" id="confirmActions" hidden>
+            <button id="confirmButton" type="button">确认</button>
+            <button class="secondary" id="cancelConfirmButton" type="button">取消</button>
+          </div>
         </section>
 
         <section class="result-grid">
@@ -46,9 +63,27 @@
           </article>
         </section>
 
+        <section class="result-grid">
+          <article class="panel">
+            <h2>Schema Issues</h2>
+            <div id="schemaIssues"></div>
+          </article>
+          <article class="panel">
+            <h2>Slots 摘要</h2>
+            <div id="slotsSummary"></div>
+          </article>
+        </section>
+
         <section class="panel">
-          <h2>结构化输出</h2>
-          <pre id="jsonOutput">{}</pre>
+          <h2>确认结果</h2>
+          <pre id="confirmOutput">{}</pre>
+        </section>
+
+        <section class="panel">
+          <details open>
+            <summary>原始 JSON</summary>
+            <pre id="jsonOutput">{}</pre>
+          </details>
         </section>
       </section>
     </main>

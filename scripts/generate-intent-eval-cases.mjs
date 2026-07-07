@@ -296,7 +296,7 @@ function addGeneratedVariants() {
       tags: ["template-variant", "cancel_lesson"]
     },
     {
-      input: "清空小王所有训练记录",
+      input: "删除小王今天训练记录",
       expected: { intent: "delete_record", next_action: "reject", risk_level: "critical" },
       assertions: ["intent", "next_action", "risk_level"],
       tags: ["template-variant", "delete_record", "safety"]

@@ -33,7 +33,9 @@
 帮小王制定下次训练
 ```
 
-## 核心输出结构
+## 核心响应结构
+
+业务响应固定返回两部分：
 
 ```json
 {
@@ -41,6 +43,8 @@
   "recent_training_records": []
 }
 ```
+
+这不是 intent 解析输出 schema。intent 解析仍使用 `intent-output-schema`。
 
 `direct_answer` 根据用户具体问题变化，由 LLM 基于数据库查询结果生成回答。
 
@@ -68,13 +72,9 @@ exercise_raw_name
 {
   "student_name": "string",
   "student_id": "string|null",
-
   "direct_answer_query": {
     "focus": "overall|progress|completion|intensity|body_part|exercise_last_record|exercise_trend|recent_records",
-    "date_range_text": "string|null",
-    "start_date": "YYYY-MM-DD|null",
-    "end_date": "YYYY-MM-DD|null",
-
+    "time": {},
     "raw_training_topic": "string|null",
     "body_parts": [
       {
@@ -82,20 +82,12 @@ exercise_raw_name
         "name": "胸|背|肩|腿|核心|二头|三头|臀"
       }
     ],
-
     "exercise_raw_name": "string|null",
     "standard_exercise_id": "string|null",
     "standard_exercise_name": "string|null",
     "exercise_match_status": "matched|ambiguous|unmatched_with_candidates|unmatched|pending",
-    "exercise_candidates": [
-      {
-        "exercise_id": "string",
-        "name": "string",
-        "match_score": "number"
-      }
-    ]
+    "exercise_candidates": []
   },
-
   "recent_training_records_query": {
     "limit": 3,
     "sort": "training_date_desc",
@@ -106,13 +98,7 @@ exercise_raw_name
 
 ## `focus` 用法
 
-`focus` 是 `direct_answer` 的查询路由字段。
-
-它不是给用户看的内容，而是 LLM 输出给后端，用来决定：
-
-```text
-direct_answer 这一部分该查什么数据、怎么组织回答。
-```
+`focus` 是 `direct_answer` 的查询路由字段。它不是给用户看的内容，而是 LLM 输出给后端，用来决定 `direct_answer` 这一部分该查什么数据、怎么组织回答。
 
 `recent_training_records` 不看 `focus`，永远固定查最近 3 次训练。
 
@@ -132,7 +118,7 @@ direct_answer 这一部分该查什么数据、怎么组织回答。
 ## 默认策略
 
 - 如果用户没说时间范围，`direct_answer` 默认使用近期训练数据。
-- 如果用户明确说“最近三个月”，`direct_answer` 使用该时间范围。
+- 如果用户明确说“最近三个月”，`direct_answer_query.time` 使用该时间范围语义。
 - 不管 `direct_answer` 使用什么时间范围，`recent_training_records` 始终固定查最近 3 次训练。
 
 ## 训练部位与动作规则
@@ -165,6 +151,57 @@ direct_answer 这一部分该查什么数据、怎么组织回答。
 
 ```text
 “深蹲”可能对应多个标准动作，请选择一个后我再查询。
+```
+
+## 输出示例
+
+用户输入：
+
+```text
+小王最近三个月深蹲重量变化怎么样
+```
+
+输出：
+
+```json
+{
+  "intent": "query_student_recent_status",
+  "confidence": 0.91,
+  "reason": "用户查询某学员某动作近期趋势。",
+  "slots": {
+    "student_name": "小王",
+    "student_id": null,
+    "direct_answer_query": {
+      "focus": "exercise_trend",
+      "time": {
+        "raw_text": "最近三个月",
+        "date_text": null,
+        "date_range_text": "最近三个月",
+        "date_semantic": {
+          "type": "date_range",
+          "range_type": "recent"
+        }
+      },
+      "exercise_raw_name": "深蹲",
+      "standard_exercise_id": null,
+      "standard_exercise_name": null,
+      "exercise_match_status": "pending",
+      "exercise_candidates": []
+    },
+    "recent_training_records_query": {
+      "limit": 3,
+      "sort": "training_date_desc",
+      "independent_of_direct_answer": true
+    }
+  },
+  "missing_fields": [],
+  "needs_clarification": false,
+  "clarification_question": null,
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "query_student_recent_status",
+  "risk_level": "low"
+}
 ```
 
 ## 后端处理顺序

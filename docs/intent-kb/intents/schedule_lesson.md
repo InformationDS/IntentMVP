@@ -9,8 +9,8 @@
 必须同时满足：
 
 - `student_name` 明确。
-- `lesson_date` 明确到具体日期。
-- `start_time` 明确到具体开始时间。
+- `time.date_semantic` 能表达具体日期。
+- `time.time_semantic` 能表达具体开始时间。
 
 缺少任意一项时，`next_action` 必须是 `ask_clarification`。
 
@@ -20,22 +20,18 @@
 {
   "student_name": "string",
   "student_id": "string|null",
-
-  "date_text": "string|null",
-  "start_time_text": "string|null",
-  "end_time_text": "string|null",
-  "duration_text": "string|null",
-
-  "lesson_date": "YYYY-MM-DD|null",
-  "start_time": "HH:mm|null",
-  "end_time": "HH:mm|null",
-
-  "start_at": "ISO datetime|null",
-  "end_at": "ISO datetime|null",
-
-  "duration_minutes": "number|null",
-  "lesson_units": "number|null",
-
+  "time": {
+    "raw_text": "string|null",
+    "date_text": "string|null",
+    "date_range_text": "string|null",
+    "time_text": "string|null",
+    "end_time_text": "string|null",
+    "duration_text": "string|null",
+    "date_semantic": {},
+    "time_semantic": {},
+    "end_time_semantic": {},
+    "duration_minutes": "number|null"
+  },
   "lesson_topic": "string|null",
   "location": "string|null",
   "coach_name": "string|null",
@@ -43,34 +39,26 @@
 }
 ```
 
-## 默认值与计算规则
+`student_id`、权威日期时间、课时数和冲突结果都由后端派生，不由 LLM 输出。
 
-如果用户只说开始时间，没有说结束时间或时长：
+## 后端派生字段
 
-```text
-end_at = start_at + 60 minutes
-duration_minutes = 60
-```
-
-如果用户说了结束时间：
+后端基于 `time` 语义 slots 派生：
 
 ```text
-duration_minutes = end_at - start_at
+lesson_date
+start_time
+end_time
+start_at
+end_at
+duration_minutes
+lesson_units
+timezone
 ```
 
-如果用户说了时长：
+如果用户只说开始时间，没有说结束时间或时长，后端默认课程时长为 60 分钟。
 
-```text
-end_at = start_at + duration_minutes
-```
-
-如果用户同时说了结束时间和时长，但二者冲突：
-
-```text
-next_action = ask_clarification
-```
-
-课时字段由后端计算，不由 LLM 决定：
+课时字段由后端计算：
 
 ```js
 lesson_units = Math.max(1, Math.ceil(duration_minutes / 30) * 0.5)
@@ -126,24 +114,40 @@ new.end_at > existing.start_at
 给小王安排今天下午3点的课
 ```
 
-可执行结构：
+LLM 输出：
 
 ```json
 {
   "intent": "schedule_lesson",
+  "confidence": 0.93,
+  "reason": "用户要给小王新增一节课程，并提供了日期和开始时间。",
   "slots": {
     "student_name": "小王",
-    "date_text": "今天",
-    "start_time_text": "下午3点",
-    "end_time_text": null,
-    "duration_text": null,
-    "lesson_date": "2026-06-26",
-    "start_time": "15:00",
-    "end_time": "16:00",
-    "start_at": "2026-06-26T15:00:00+10:00",
-    "end_at": "2026-06-26T16:00:00+10:00",
-    "duration_minutes": 60,
-    "lesson_units": 1,
+    "student_id": null,
+    "time": {
+      "raw_text": "今天下午3点",
+      "date_text": "今天",
+      "date_range_text": null,
+      "time_text": "下午3点",
+      "end_time_text": null,
+      "duration_text": null,
+      "date_semantic": {
+        "type": "relative_day",
+        "offset_days": 0,
+        "weekday": null,
+        "week_modifier": null,
+        "range_type": null,
+        "month": null,
+        "day": null
+      },
+      "time_semantic": {
+        "period": "afternoon",
+        "hour": 3,
+        "minute": 0
+      },
+      "end_time_semantic": null,
+      "duration_minutes": null
+    },
     "lesson_topic": null,
     "location": null,
     "coach_name": null,
@@ -151,7 +155,11 @@ new.end_at > existing.start_at
   },
   "missing_fields": [],
   "needs_clarification": false,
-  "next_action": "create_lesson"
+  "clarification_question": null,
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "create_lesson",
+  "risk_level": "low"
 }
 ```
 
@@ -161,22 +169,44 @@ new.end_at > existing.start_at
 给小王安排今天的课
 ```
 
-不可执行结构：
+LLM 输出：
 
 ```json
 {
   "intent": "schedule_lesson",
+  "confidence": 0.89,
+  "reason": "用户要安排课程，但没有提供具体开始时间。",
   "slots": {
     "student_name": "小王",
-    "date_text": "今天",
-    "start_time_text": null,
-    "lesson_date": "2026-06-26",
-    "start_time": null
+    "student_id": null,
+    "time": {
+      "raw_text": "今天",
+      "date_text": "今天",
+      "date_range_text": null,
+      "time_text": null,
+      "end_time_text": null,
+      "duration_text": null,
+      "date_semantic": {
+        "type": "relative_day",
+        "offset_days": 0,
+        "weekday": null,
+        "week_modifier": null,
+        "range_type": null,
+        "month": null,
+        "day": null
+      },
+      "time_semantic": null,
+      "end_time_semantic": null,
+      "duration_minutes": null
+    }
   },
   "missing_fields": ["start_time"],
   "needs_clarification": true,
   "clarification_question": "今天几点给小王安排课程？",
-  "next_action": "ask_clarification"
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "ask_clarification",
+  "risk_level": "low"
 }
 ```
 

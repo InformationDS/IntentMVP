@@ -33,10 +33,11 @@
 必须满足至少一个可执行查询范围：
 
 ```text
-date_range
-student_name + date_range
+time_range
+student_name + time_range
 student_name + query_type = next_lesson
 student_name + query_type = previous_lesson
+student_name + query_type = recent_lesson
 ```
 
 不可直接执行：
@@ -46,7 +47,7 @@ student_name + query_type = previous_lesson
 还有课吗
 ```
 
-原因是没有明确时间范围，也不是“上次课/下次课”查询，必须追问。
+原因是没有明确时间范围，也不是“上次课/下次课/最近一次课”查询，必须追问。
 
 ## 字段结构
 
@@ -54,38 +55,46 @@ student_name + query_type = previous_lesson
 {
   "student_name": "string|null",
   "student_id": "string|null",
-
-  "date_text": "string|null",
-  "date_range_text": "string|null",
-
-  "start_date": "YYYY-MM-DD|null",
-  "end_date": "YYYY-MM-DD|null",
-
-  "time_of_day_text": "string|null",
-  "start_time": "HH:mm|null",
-  "end_time": "HH:mm|null",
-
-  "query_type": "count|list|existence|next_lesson|previous_lesson",
-  "status_filter": "scheduled|completed|cancelled|all",
-
+  "time": {
+    "raw_text": "string|null",
+    "date_text": "string|null",
+    "date_range_text": "string|null",
+    "time_text": "string|null",
+    "end_time_text": "string|null",
+    "duration_text": "string|null",
+    "date_semantic": {},
+    "time_semantic": {},
+    "end_time_semantic": {},
+    "duration_minutes": "number|null"
+  },
+  "query_type": "today_schedule|tomorrow_schedule|this_week_schedule|future_schedule|previous_lesson|recent_lesson|next_lesson|schedule_by_range|schedule_by_student|cancelled_schedule|all_lessons",
+  "status_filter": "scheduled|historical|completed|cancelled|all|null",
   "coach_name": "string|null"
 }
 ```
 
-## 查询类型
+`status_filter` 是业务语义，不要求等同于数据库单一状态。后端可以把 `historical` 展开为已完成、已记录、已过时间但未显式完成的课程集合。
 
-| `query_type` | 含义 | 示例 |
+## 查询类型与状态推导
+
+| `query_type` | 含义 | 默认 `status_filter` |
 | --- | --- | --- |
-| `count` | 查询数量 | 今天有多少节课 |
-| `list` | 查询列表 | 今天有哪些课 |
-| `existence` | 查询某学员某时间范围是否有课 | 小王今天有课吗 |
-| `next_lesson` | 查询某学员下一节课 | 小王下次课是什么时候 |
-| `previous_lesson` | 查询某学员上一节课 | 小王上次课是什么时候 |
+| `today_schedule` | 今天课程安排 | `scheduled` |
+| `tomorrow_schedule` | 明天课程安排 | `scheduled` |
+| `this_week_schedule` | 本周课程安排 | `scheduled` |
+| `future_schedule` | 未来待上课程 | `scheduled` |
+| `previous_lesson` | 某学员上一节课 | `historical` |
+| `recent_lesson` | 某学员最近一次上过的课 | `historical` |
+| `next_lesson` | 某学员下一节课 | `scheduled` |
+| `schedule_by_range` | 指定时间范围课程 | `scheduled`，除非用户明确说历史或全部 |
+| `schedule_by_student` | 某学员指定范围课程 | `scheduled`，除非用户明确说历史或全部 |
+| `cancelled_schedule` | 取消的课程 | `cancelled` |
+| `all_lessons` | 所有课程 | `all` |
 
 ## 默认策略
 
 - 默认查询当前登录教练。
-- 默认查询 `scheduled`，不包含 `cancelled`。
+- 不设置全局默认 `scheduled`；必须由 `query_type` 推导 `status_filter`。
 - 时间范围不能随意默认。
 - `小王有课吗` 不能默认查未来课程，必须追问时间范围。
 
@@ -94,7 +103,7 @@ student_name + query_type = previous_lesson
 只有学员，没有时间范围：
 
 ```text
-你想查小王哪一天或哪个时间段的课程？
+你想查小王哪一天或哪个时间范围的课程？
 ```
 
 只有“还有课吗”，没有学员和时间：
@@ -111,14 +120,74 @@ student_name + query_type = previous_lesson
 
 这类情况不需要追问。
 
+## 输出示例
+
+用户输入：
+
+```text
+小王上次课是什么时候
+```
+
+输出：
+
+```json
+{
+  "intent": "query_schedule",
+  "confidence": 0.9,
+  "reason": "用户查询某学员最近一次历史课程。",
+  "slots": {
+    "student_name": "小王",
+    "student_id": null,
+    "time": null,
+    "query_type": "previous_lesson",
+    "status_filter": "historical",
+    "coach_name": null
+  },
+  "missing_fields": [],
+  "needs_clarification": false,
+  "clarification_question": null,
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "query_schedule",
+  "risk_level": "low"
+}
+```
+
+用户输入：
+
+```text
+小王有课吗
+```
+
+输出：
+
+```json
+{
+  "intent": "query_schedule",
+  "confidence": 0.81,
+  "reason": "用户查询某学员课程，但没有说明时间范围。",
+  "slots": {
+    "student_name": "小王",
+    "student_id": null,
+    "time": null,
+    "query_type": "schedule_by_student",
+    "status_filter": null,
+    "coach_name": null
+  },
+  "missing_fields": ["time_range"],
+  "needs_clarification": true,
+  "clarification_question": "你想查小王哪一天或哪个时间范围的课程？",
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "ask_clarification",
+  "risk_level": "low"
+}
+```
+
 ## 后端动作
 
 ```text
 ask_clarification
-query_schedule_count
-query_schedule_list
-query_student_lesson_existence
-query_student_next_lesson
-query_student_previous_lesson
+query_schedule
 reject
 ```

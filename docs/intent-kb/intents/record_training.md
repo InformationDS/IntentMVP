@@ -32,7 +32,7 @@
 训练记录本身必须满足：
 
 ```text
-student_name + training_date + training_content
+student_name + training_time + training_content
 ```
 
 `training_content` 至少包含一个：
@@ -46,7 +46,7 @@ coaching_cues
 完整且已标准化的 exercises
 ```
 
-`training_date` 必须明确。
+`training_time` 必须能由后端解析出训练日期。
 
 如果用户输入里出现任何具体动作，则所有动作都必须满足：
 
@@ -62,13 +62,9 @@ raw_name + weight + sets + reps + standard_exercise_id
 {
   "student_name": "string",
   "student_id": "string|null",
-
-  "date_text": "string|null",
-  "training_date": "YYYY-MM-DD|null",
-
+  "training_time": {},
   "lesson_sequence": "number|null",
   "title": "string|null",
-
   "raw_training_topic": "string|null",
   "body_parts": [
     {
@@ -78,9 +74,7 @@ raw_name + weight + sets + reps + standard_exercise_id
     }
   ],
   "body_part_match_status": "matched|ambiguous|unmatched|pending",
-
   "warmup": "string|null",
-
   "exercises": [
     {
       "raw_text": "string",
@@ -88,13 +82,7 @@ raw_name + weight + sets + reps + standard_exercise_id
       "standard_exercise_id": "string|null",
       "standard_exercise_name": "string|null",
       "exercise_match_status": "matched|ambiguous|unmatched_with_candidates|unmatched|pending",
-      "exercise_candidates": [
-        {
-          "exercise_id": "string",
-          "name": "string",
-          "match_score": "number"
-        }
-      ],
+      "exercise_candidates": [],
       "weight": "number|null",
       "weight_unit": "kg|lb|null",
       "sets": "number|null",
@@ -103,16 +91,17 @@ raw_name + weight + sets + reps + standard_exercise_id
       "note": "string|null"
     }
   ],
-
-  "highlights": ["string"],
+  "highlights": [],
   "intensity": "string|null",
   "completion_percent": "number|null",
-  "coaching_cues": ["string"],
-  "problems": ["string"],
+  "coaching_cues": [],
+  "problems": [],
   "summary": "string|null",
   "raw_text": "string"
 }
 ```
+
+`student_id`、`standard_exercise_id` 和权威训练日期由后端匹配或派生。
 
 ## 训练部位规则
 
@@ -182,25 +171,87 @@ standard_exercise_id
 “坐姿面拉”可能对应多个标准动作，请选择一个后我再记录。
 ```
 
+## 示例
+
+用户输入：
+
+```text
+小王今天深蹲60kg 5组5次
+```
+
+输出：
+
+```json
+{
+  "intent": "record_training",
+  "confidence": 0.93,
+  "reason": "用户在记录小王今天完成的训练动作。",
+  "slots": {
+    "student_name": "小王",
+    "student_id": null,
+    "training_time": {
+      "raw_text": "今天",
+      "date_text": "今天",
+      "date_range_text": null,
+      "time_text": null,
+      "date_semantic": {
+        "type": "relative_day",
+        "offset_days": 0
+      }
+    },
+    "exercises": [
+      {
+        "raw_text": "深蹲60kg 5组5次",
+        "raw_name": "深蹲",
+        "standard_exercise_id": null,
+        "standard_exercise_name": null,
+        "exercise_match_status": "pending",
+        "exercise_candidates": [],
+        "weight": 60,
+        "weight_unit": "kg",
+        "sets": 5,
+        "reps": 5,
+        "reps_text": "5",
+        "note": null
+      }
+    ],
+    "raw_text": "小王今天深蹲60kg 5组5次"
+  },
+  "missing_fields": [],
+  "needs_clarification": false,
+  "clarification_question": null,
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "resolve_exercise",
+  "risk_level": "low"
+}
+```
+
+动作、学员和训练日期都解析完成后：
+
+```text
+next_action = record_training
+```
+
 ## 后端处理顺序
 
 ```text
 1. LLM 判断 intent = record_training，并抽取候选槽位。
-2. 后端解析 training_date。
+2. 后端解析训练日期。
 3. 后端匹配 student_id。
 4. 如果有 exercises，逐个校验 raw_name + weight + sets + reps。
 5. 后端用动作库匹配 standard_exercise_id。
 6. 如果动作匹配成功，从动作库读取 body_parts。
 7. 如果没有动作但有 raw_training_topic，检查是否为标准 8 部位。
 8. 如果是笼统部位，追问用户具体部位。
-9. 字段完整后 create_training_record。
+9. 字段完整后创建训练记录。
 ```
 
 ## 后端动作
 
 ```text
 ask_clarification
-match_exercises
-create_training_record
+resolve_exercise
+record_training
 reject
 ```

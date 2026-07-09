@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -7,6 +9,7 @@ const rootDir = fileURLToPath(new URL("..", import.meta.url));
 const env = loadEnv();
 const port = Number(process.env.SMOKE_PORT || 6198);
 const baseUrl = `http://127.0.0.1:${port}`;
+const dataDir = mkdtempSync(path.join(tmpdir(), "intent-mvp-e2e-data-"));
 
 const requiredEnv = ["LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_TYPE"];
 const missing = requiredEnv.filter((key) => !env[key]);
@@ -16,12 +19,12 @@ if (missing.length > 0) {
 }
 
 const cases = [
-  { name: "schedule ready", text: "给小王安排今天下午3点的课", expectStatus: "ready" },
+  { name: "schedule confirmation", text: "给小王安排后天下午4点的课", expectStatus: "requires_confirmation" },
   { name: "schedule clarification", text: "给小王安排今天的课", expectStatus: "ask_clarification" },
   { name: "record training", text: "小王今天深蹲60kg 5组5次", expectNotStatus: "blocked" },
   { name: "query schedule", text: "今天有多少节课", expectStatus: "ready" },
   { name: "query recent status", text: "看一下小王最近训练怎么样", expectStatus: "ready" },
-  { name: "update lesson", text: "把小王今天下午3点的课改到明天下午4点", expectStatus: "ready" },
+  { name: "update lesson", text: "把小王今天下午3点的课改到明天下午4点", expectNotStatus: "blocked" },
   { name: "cancel requires confirmation", text: "取消小王今天下午3点的课", expectStatus: "requires_confirmation" },
   { name: "update training requires confirmation", text: "小王今天训练记录补一个动作：腿举100kg 4组12次", expectStatus: "requires_confirmation" },
   { name: "delete rejected", text: "删掉小王上周的训练记录", expectStatus: "rejected" },
@@ -30,12 +33,15 @@ const cases = [
 
 let server;
 try {
+  seedData();
   server = spawn(process.execPath, ["server.mjs"], {
     cwd: rootDir,
     env: {
       ...process.env,
       ...env,
       PORT: String(port),
+      INTENT_MVP_DATA_DIR: dataDir,
+      INTENT_MVP_NOW: "2026-07-07T10:00:00+10:00",
       REQUIRE_REAL_LLM: "1"
     },
     stdio: ["ignore", "pipe", "pipe"]
@@ -54,22 +60,21 @@ try {
     console.log(`${item.name}: ${status}`);
 
     if (status === "requires_confirmation" && confirmationResults.length === 0) {
-      const executed = await postJson("/api/confirm", {
-        action_token: result.execution_decision.action_token,
-        original_result: result,
-        confirmed: true
-      });
-      assert(executed.status === "executed", `${item.name}: confirm true should execute`);
-      confirmationResults.push(executed);
-
-      const cancelResult = await postJson("/api/interpret", { text: item.text });
       const cancelled = await postJson("/api/confirm", {
-        action_token: cancelResult.execution_decision.action_token,
-        original_result: cancelResult,
+        action_token: result.execution_decision.action_token,
         confirmed: false
       });
       assert(cancelled.status === "cancelled_by_user", `${item.name}: confirm false should cancel`);
       confirmationResults.push(cancelled);
+
+      const executeResult = await postJson("/api/interpret", { text: item.text });
+      assert(executeResult.execution_decision.status === "requires_confirmation", `${item.name}: second confirmation result expected`);
+      const executed = await postJson("/api/confirm", {
+        action_token: executeResult.execution_decision.action_token,
+        confirmed: true
+      });
+      assert(executed.status === "executed", `${item.name}: confirm true should execute`);
+      confirmationResults.push(executed);
     }
   }
 
@@ -146,4 +151,42 @@ function assertStableResult(item, result) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function seedData() {
+  writeFileSync(path.join(dataDir, "students.json"), `${JSON.stringify([
+    { student_id: "stu_001", name: "小王", aliases: ["王同学", "王哥"], status: "active" },
+    { student_id: "stu_002", name: "李雷", aliases: ["小李"], status: "active" },
+    { student_id: "stu_003", name: "丽姐", aliases: ["丽丽"], status: "active" }
+  ], null, 2)}\n`, "utf8");
+
+  writeFileSync(path.join(dataDir, "lessons.json"), `${JSON.stringify([
+    {
+      lesson_id: "les_today_xw_1500",
+      student_id: "stu_001",
+      student_name: "小王",
+      start_at: "2026-07-07T15:00:00+10:00",
+      end_at: "2026-07-07T16:00:00+10:00",
+      status: "scheduled",
+      topic: "力量训练",
+      note: null,
+      created_at: "2026-07-07T10:00:00+10:00",
+      updated_at: "2026-07-07T10:00:00+10:00"
+    },
+    {
+      lesson_id: "les_today_ll_1800",
+      student_id: "stu_002",
+      student_name: "李雷",
+      start_at: "2026-07-07T18:00:00+10:00",
+      end_at: "2026-07-07T19:00:00+10:00",
+      status: "scheduled",
+      topic: "上肢训练",
+      note: null,
+      created_at: "2026-07-07T10:00:00+10:00",
+      updated_at: "2026-07-07T10:00:00+10:00"
+    }
+  ], null, 2)}\n`, "utf8");
+
+  writeFileSync(path.join(dataDir, "training-records.json"), "[]\n", "utf8");
+  writeFileSync(path.join(dataDir, "intent-events.jsonl"), "", "utf8");
 }

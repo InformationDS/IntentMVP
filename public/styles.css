@@ -59,6 +59,11 @@ h2 {
   margin-bottom: 14px;
 }
 
+h3 {
+  font-size: 14px;
+  margin: 0 0 10px;
+}
+
 p {
   color: var(--muted);
   margin-top: 8px;
@@ -284,8 +289,25 @@ dd {
 }
 
 #schemaIssues,
-#slotsSummary {
+#slotsSummary,
+#dataLayer {
   min-height: 74px;
+}
+
+.data-block + .data-block {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.data-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.data-list li + li {
+  margin-top: 8px;
 }
 
 details summary {

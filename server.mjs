@@ -1,16 +1,21 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  appendIntentEvent,
+  createLesson,
+  createTrainingRecord,
+  findStudentByName,
+  listLessons
+} from "./lib/data-store.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 loadLocalEnv(join(__dirname, ".env"));
 
 const publicDir = join(__dirname, "public");
-const dataDir = join(__dirname, "data");
-const eventsPath = join(dataDir, "intent-events.jsonl");
 
 const PORT = Number(process.env.PORT || 5178);
 const MODEL = process.env.LLM_MODEL || "gpt-4.1-mini";
@@ -18,6 +23,8 @@ const LLM_API_TYPE = process.env.LLM_API_TYPE || "responses";
 const LLM_BASE_URL = (process.env.LLM_BASE_URL || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
 const LLM_API_KEY = process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || "";
 const REQUIRE_REAL_LLM = process.env.REQUIRE_REAL_LLM === "1";
+const FORCE_MOCK_LLM = process.env.INTENT_MVP_FORCE_MOCK === "1";
+const BUSINESS_TZ_OFFSET = process.env.INTENT_MVP_TZ_OFFSET || "+10:00";
 
 const pendingActions = new Map();
 
@@ -257,6 +264,14 @@ function buildUserPrompt(text) {
 }
 
 async function callLlm(text) {
+  if (FORCE_MOCK_LLM) {
+    return {
+      provider: "mock",
+      output: mockInterpret(text),
+      warning: "INTENT_MVP_FORCE_MOCK=1，当前使用本地 mock。"
+    };
+  }
+
   if (!LLM_API_KEY) {
     if (REQUIRE_REAL_LLM) {
       throw new Error("REQUIRE_REAL_LLM=1 but LLM_API_KEY/OPENAI_API_KEY is not configured");
@@ -386,7 +401,7 @@ function mockInterpret(text) {
   } else if (/(记录|练了|完成|打卡|深蹲|卧推|硬拉|\d+\s*(kg|公斤|组|次))/i.test(text)) {
     intent = "record_training";
     nextAction = exercises.length > 0 ? "resolve_exercise" : "record_training";
-  } else if (/(上次|下次|最近一次).{0,8}(课|课程)|(?:多少|几节|哪些|有没有|有课吗|查一下).*(课|课程)|今天有多少节课/.test(text)) {
+  } else if (/(上次|下次|最近一次).{0,8}(课|课程)|有课吗|(?:多少|几节|哪些|有没有|查一下).*(课|课程)|今天有多少节课/.test(text)) {
     intent = "query_schedule";
     nextAction = "query_schedule";
   } else if (/(最近|上次|怎么样|进步|状态)/.test(text)) {
@@ -530,7 +545,7 @@ function extractStudentName(text) {
     /给\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:安排|排课|预约|记录|取消|改到|改成|换成|排|约)/,
     /(?:看一下|查一下|看看)\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:最近|上次|今天|明天|的)/,
     /(?:取消|删除|删掉|记录)\s*([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:今天|明天|上周|本周|的)/,
-    /^([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:今天|昨天|明天|最近|上次|深蹲|卧推|硬拉|练)/
+    /^([\u4e00-\u9fa5A-Za-z]{1,8}?)\s*(?:今天|昨天|明天|最近|上次|下次|深蹲|卧推|硬拉|练)/
   ];
   for (const pattern of patterns) {
     const matched = text.match(pattern)?.[1];
@@ -721,7 +736,8 @@ async function handleInterpret(req, res) {
     const schemaIssues = validateAgentOutput(output);
     const safety = runSafetyChecks(text.trim(), output);
     const mockContext = buildMockContext(text.trim(), output);
-    const executionDecision = decideExecution(output, schemaIssues, safety, mockContext);
+    const dataContext = await buildDataContext(text.trim(), output);
+    const executionDecision = decideExecution(output, schemaIssues, safety, mockContext, dataContext);
     const result = {
       input: text.trim(),
       timestamp: new Date().toISOString(),
@@ -734,6 +750,7 @@ async function handleInterpret(req, res) {
       schema_issues: schemaIssues,
       safety,
       mock_context: mockContext,
+      data_context: dataContext,
       execution_decision: executionDecision
     };
 
@@ -775,12 +792,21 @@ async function handleConfirm(req, res) {
     }
 
     if (actionToken) pendingActions.delete(actionToken);
+    const result = await executeConfirmedAction(action);
+    if (result.status === "unsupported") {
+      return jsonResponse(res, 400, {
+        status: "unsupported",
+        action_token: actionToken,
+        message: result.message,
+        action
+      });
+    }
     return jsonResponse(res, 200, {
       status: "executed",
       action_token: actionToken,
       executed_at: new Date().toISOString(),
-      message: "已完成 mock 执行；没有写入真实数据库。",
-      result: buildMockExecutionResult(action),
+      message: result.message,
+      result,
       action
     });
   } catch (error) {
@@ -816,6 +842,7 @@ function normalizeIntent(intent, text) {
   if (/(取消|不上了|不约了|撤销)/.test(text)) return "cancel_lesson";
   if (isTrainingRecordUpdateRequest(text)) return "update_training_record";
   if (isLessonUpdateRequest(text)) return "update_lesson";
+  if (/(上次|下次|最近一次).{0,8}(课|课程)|有课吗|(?:多少|几节|哪些|有没有|查一下).*(课|课程)|今天有多少节课/.test(text)) return "query_schedule";
   return "unknown";
 }
 
@@ -878,6 +905,238 @@ function buildMockContext(text, output) {
   }
 
   return context;
+}
+
+async function buildDataContext(text, output) {
+  const studentName = output.slots?.student_name || output.slots?.target_student_name || extractStudentName(text);
+  const studentMatches = await findStudentByName(studentName);
+  const studentMatch = buildStudentMatch(studentName, studentMatches);
+  const context = {
+    student_match: studentMatch,
+    schedule_query: null,
+    lesson_draft: null,
+    lesson_conflicts: [],
+    training_record_draft: null,
+    notes: []
+  };
+
+  if (["query_schedule", "schedule_lesson", "record_training"].includes(output.intent) && studentName && studentMatch.status === "not_found") {
+    context.notes.push(`本地 students.json 中没有找到学员：${studentName}`);
+  }
+
+  if (output.intent === "query_schedule") {
+    context.schedule_query = await buildScheduleQuery(text, output, studentMatch);
+  }
+
+  if (output.intent === "schedule_lesson") {
+    context.lesson_draft = buildLessonDraft(text, output, studentMatch);
+    if (context.lesson_draft?.lesson) {
+      context.lesson_conflicts = await findLessonConflicts(context.lesson_draft.lesson.start_at, context.lesson_draft.lesson.end_at);
+    }
+  }
+
+  if (output.intent === "record_training") {
+    context.training_record_draft = buildTrainingRecordDraft(text, output, studentMatch);
+  }
+
+  return context;
+}
+
+function buildStudentMatch(query, matches) {
+  if (!query) {
+    return {
+      status: "not_checked",
+      query: null,
+      matches: [],
+      student: null,
+      reason: "输入中没有学员姓名"
+    };
+  }
+  if (matches.length === 0) {
+    return {
+      status: "not_found",
+      query,
+      matches: [],
+      student: null,
+      reason: "本地数据中没有找到该学员"
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      status: "ambiguous",
+      query,
+      matches,
+      student: null,
+      reason: "本地数据中匹配到多个学员"
+    };
+  }
+  return {
+    status: "unique",
+    query,
+    matches,
+    student: matches[0],
+    reason: "本地数据中唯一匹配到学员"
+  };
+}
+
+async function buildScheduleQuery(text, output, studentMatch) {
+  const queryType = inferScheduleQueryType(text, output);
+  const timeSlot = firstTimeLike(output.slots?.time, extractTimeSlot(text));
+  const student = studentMatch.student;
+
+  if (studentMatch.status === "ambiguous" || studentMatch.status === "not_found") {
+    return {
+      status: studentMatch.status,
+      query_type: queryType,
+      reason: studentMatch.reason,
+      student_match: studentMatch,
+      lessons: []
+    };
+  }
+
+  if (["next_lesson", "previous_lesson", "recent_lesson"].includes(queryType)) {
+    if (!student) {
+      return {
+        status: "needs_clarification",
+        query_type: queryType,
+        reason: "查询上一节或下一节课需要先明确学员",
+        lessons: []
+      };
+    }
+    const lessons = await listLessons({ student_id: student.student_id, status: "all" });
+    const nowMs = Date.parse(getNowIso());
+    const selected = queryType === "next_lesson"
+      ? lessons.filter((lesson) => lesson.status === "scheduled" && Date.parse(lesson.start_at) >= nowMs).slice(0, 1)
+      : lessons.filter((lesson) => Date.parse(lesson.start_at) < nowMs).sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at)).slice(0, 1);
+    return {
+      status: "ready",
+      query_type: queryType,
+      student,
+      range: null,
+      count: selected.length,
+      lessons: selected
+    };
+  }
+
+  const range = buildQueryRange(text, timeSlot, queryType);
+  if (!range && student) {
+    return {
+      status: "needs_clarification",
+      query_type: queryType,
+      student,
+      reason: "只提供了学员，没有提供查询日期或上次/下次课语义",
+      lessons: []
+    };
+  }
+  if (!range) {
+    return {
+      status: "needs_clarification",
+      query_type: queryType,
+      reason: "缺少课程查询的时间范围",
+      lessons: []
+    };
+  }
+
+  const lessons = await listLessons({
+    student_id: student?.student_id,
+    start_at: range.start_at,
+    end_at: range.end_at,
+    status: inferScheduleStatusFilter(queryType)
+  });
+  return {
+    status: "ready",
+    query_type: queryType,
+    student: student || null,
+    range,
+    count: lessons.length,
+    lessons
+  };
+}
+
+function buildLessonDraft(text, output, studentMatch) {
+  if (studentMatch.status !== "unique") {
+    return {
+      status: studentMatch.status,
+      reason: studentMatch.reason,
+      lesson: null
+    };
+  }
+
+  const timeSlot = firstTimeLike(output.slots?.time, extractTimeSlot(text));
+  const startAt = buildDateTimeFromSlot(timeSlot);
+  if (!startAt) {
+    return {
+      status: "needs_clarification",
+      reason: !getDateText(timeSlot) ? "缺少课程日期" : "缺少课程开始时间",
+      lesson: null
+    };
+  }
+
+  const durationMinutes = timeSlot?.duration_minutes || output.slots?.duration_minutes || 60;
+  const endAt = addMinutesToOffsetIso(startAt, durationMinutes);
+  const student = studentMatch.student;
+  return {
+    status: "ready",
+    reason: "课程创建数据已准备好，等待冲突检测和确认",
+    lesson: {
+      student_id: student.student_id,
+      student_name: student.name,
+      start_at: startAt,
+      end_at: endAt,
+      status: "scheduled",
+      topic: output.slots?.lesson_topic || output.slots?.course_type || null,
+      note: output.slots?.note ?? null
+    }
+  };
+}
+
+function buildTrainingRecordDraft(text, output, studentMatch) {
+  if (studentMatch.status !== "unique") {
+    return {
+      status: studentMatch.status,
+      reason: studentMatch.reason,
+      record: null
+    };
+  }
+
+  const timeSlot = firstTimeLike(output.slots?.training_time, output.slots?.time, extractTimeSlot(text));
+  const trainingDate = buildDateFromSlot(timeSlot);
+  if (!trainingDate) {
+    return {
+      status: "needs_clarification",
+      reason: "缺少可解析的训练日期",
+      record: null
+    };
+  }
+
+  const exercises = normalizeRecordExercises(output.slots?.exercises || extractExercises(text));
+  const summary = output.slots?.summary || output.slots?.raw_training_topic || null;
+  if (exercises.length === 0 && !summary && !output.slots?.body_parts?.length) {
+    return {
+      status: "needs_clarification",
+      reason: "缺少训练内容",
+      record: null
+    };
+  }
+
+  const student = studentMatch.student;
+  return {
+    status: "ready",
+    reason: "训练记录数据已准备好",
+    record: {
+      student_id: student.student_id,
+      student_name: student.name,
+      training_date: trainingDate,
+      body_parts: normalizeBodyParts(output.slots?.body_parts, exercises),
+      exercises,
+      summary
+    }
+  };
+}
+
+async function findLessonConflicts(startAt, endAt) {
+  const scheduled = await listLessons({ start_at: startAt, end_at: endAt, status: "scheduled" });
+  return scheduled.filter((lesson) => startAt < lesson.end_at && endAt > lesson.start_at);
 }
 
 function findStudent(name) {
@@ -971,7 +1230,190 @@ function normalizeTimeText(value) {
   return value.replace(/\s+/g, "").replace("今晚", "晚上");
 }
 
-function decideExecution(output, schemaIssues, safety, mockContext) {
+function inferScheduleQueryType(text, output) {
+  const explicit = output.slots?.query_type;
+  if (explicit) return explicit;
+  if (/(下次|下一节)/.test(text)) return "next_lesson";
+  if (/(上次|上一节|最近一次)/.test(text)) return "previous_lesson";
+  if (/(本周|这周)/.test(text)) return "this_week_schedule";
+  if (/(明天|明儿)/.test(text)) return "tomorrow_schedule";
+  if (/(今天|今日)/.test(text)) return "today_schedule";
+  if (output.slots?.student_name) return "schedule_by_student";
+  return "schedule_by_range";
+}
+
+function inferScheduleStatusFilter(queryType) {
+  if (queryType === "cancelled_schedule") return "cancelled";
+  if (queryType === "all_lessons") return "all";
+  if (["previous_lesson", "recent_lesson"].includes(queryType)) return "all";
+  return "scheduled";
+}
+
+function buildQueryRange(text, timeSlot, queryType) {
+  if (queryType === "today_schedule") return buildDayRange(0);
+  if (queryType === "tomorrow_schedule") return buildDayRange(1);
+  if (queryType === "this_week_schedule") return buildWeekRange(0);
+  const date = buildDateFromSlot(timeSlot);
+  if (date) return buildDayRangeFromDate(date);
+  if (/(今天|今日)/.test(text)) return buildDayRange(0);
+  if (/(明天|明儿)/.test(text)) return buildDayRange(1);
+  if (/(本周|这周)/.test(text)) return buildWeekRange(0);
+  return null;
+}
+
+function buildDateTimeFromSlot(timeSlot) {
+  const date = buildDateFromSlot(timeSlot);
+  const time = buildTimeFromSlot(timeSlot);
+  if (!date || !time) return null;
+  return `${date}T${time}:00${BUSINESS_TZ_OFFSET}`;
+}
+
+function buildDateFromSlot(timeSlot) {
+  const dateText = getDateText(timeSlot);
+  const semantic = timeSlot?.date_semantic;
+  if (semantic?.type === "relative_day" && Number.isFinite(Number(semantic.offset_days))) {
+    return addDaysToDateKey(getTodayDateKey(), Number(semantic.offset_days));
+  }
+  if (semantic?.type === "absolute_date" && semantic.month && semantic.day) {
+    const today = splitDateKey(getTodayDateKey());
+    return formatDateKey(today.year, Number(semantic.month), Number(semantic.day));
+  }
+  if (dateText === "今天" || dateText === "今日") return getTodayDateKey();
+  if (dateText === "明天" || dateText === "明儿") return addDaysToDateKey(getTodayDateKey(), 1);
+  if (dateText === "后天") return addDaysToDateKey(getTodayDateKey(), 2);
+  if (dateText === "昨天") return addDaysToDateKey(getTodayDateKey(), -1);
+  if (dateText === "前天") return addDaysToDateKey(getTodayDateKey(), -2);
+  const absolute = dateText?.match(/(\d{1,2})月(\d{1,2})/);
+  if (absolute) {
+    const today = splitDateKey(getTodayDateKey());
+    return formatDateKey(today.year, Number(absolute[1]), Number(absolute[2]));
+  }
+  return null;
+}
+
+function buildTimeFromSlot(timeSlot) {
+  const semantic = timeSlot?.time_semantic;
+  if (typeof semantic?.hour === "number") {
+    return formatTime(semantic.hour, semantic.minute || 0, semantic.period);
+  }
+  const timeText = getTimeText(timeSlot);
+  if (!timeText) return null;
+  const inferred = inferTimeSemantic(timeText);
+  if (typeof inferred.hour !== "number") return null;
+  return formatTime(inferred.hour, inferred.minute || 0, inferred.period);
+}
+
+function formatTime(hour, minute, period) {
+  let normalizedHour = Number(hour);
+  if ((period === "afternoon" || period === "evening" || period === "night") && normalizedHour < 12) {
+    normalizedHour += 12;
+  }
+  if (period === "noon" && normalizedHour < 12) normalizedHour += 12;
+  return `${String(normalizedHour).padStart(2, "0")}:${String(Number(minute) || 0).padStart(2, "0")}`;
+}
+
+function buildDayRange(offsetDays) {
+  return buildDayRangeFromDate(addDaysToDateKey(getTodayDateKey(), offsetDays));
+}
+
+function buildDayRangeFromDate(dateKey) {
+  return {
+    start_at: `${dateKey}T00:00:00${BUSINESS_TZ_OFFSET}`,
+    end_at: `${addDaysToDateKey(dateKey, 1)}T00:00:00${BUSINESS_TZ_OFFSET}`
+  };
+}
+
+function buildWeekRange() {
+  const today = getTodayDateKey();
+  const parts = splitDateKey(today);
+  const localNoon = Date.UTC(parts.year, parts.month - 1, parts.day, 12);
+  const day = new Date(localNoon).getUTCDay() || 7;
+  const monday = addDaysToDateKey(today, 1 - day);
+  return {
+    start_at: `${monday}T00:00:00${BUSINESS_TZ_OFFSET}`,
+    end_at: `${addDaysToDateKey(monday, 7)}T00:00:00${BUSINESS_TZ_OFFSET}`
+  };
+}
+
+function addMinutesToOffsetIso(value, minutes) {
+  return toOffsetIso(Date.parse(value) + minutes * 60 * 1000);
+}
+
+function getNowIso() {
+  return process.env.INTENT_MVP_NOW || new Date().toISOString();
+}
+
+function getTodayDateKey() {
+  return toOffsetDateKey(Date.parse(getNowIso()));
+}
+
+function toOffsetIso(ms) {
+  const shifted = new Date(ms + offsetMinutes() * 60 * 1000);
+  const date = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
+  const time = `${String(shifted.getUTCHours()).padStart(2, "0")}:${String(shifted.getUTCMinutes()).padStart(2, "0")}:${String(shifted.getUTCSeconds()).padStart(2, "0")}`;
+  return `${date}T${time}${BUSINESS_TZ_OFFSET}`;
+}
+
+function toOffsetDateKey(ms) {
+  const shifted = new Date(ms + offsetMinutes() * 60 * 1000);
+  return formatDateKey(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate());
+}
+
+function addDaysToDateKey(dateKey, days) {
+  const parts = splitDateKey(dateKey);
+  const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days, 12));
+  return formatDateKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+function splitDateKey(dateKey) {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return { year, month, day };
+}
+
+function formatDateKey(year, month, day) {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function offsetMinutes() {
+  const match = BUSINESS_TZ_OFFSET.match(/^([+-])(\d{2}):(\d{2})$/);
+  if (!match) return 0;
+  const value = Number(match[2]) * 60 + Number(match[3]);
+  return match[1] === "-" ? -value : value;
+}
+
+function normalizeRecordExercises(exercises) {
+  return exercises.map((exercise) => ({
+    raw_name: exercise.raw_name || exercise.name || null,
+    standard_exercise_id: exercise.standard_exercise_id || null,
+    weight: exercise.weight ?? exercise.weight_kg ?? null,
+    weight_unit: exercise.weight_unit || (exercise.weight || exercise.weight_kg ? "kg" : null),
+    sets: exercise.sets ?? null,
+    reps: exercise.reps ?? null
+  })).filter((exercise) => exercise.raw_name);
+}
+
+function normalizeBodyParts(bodyParts, exercises) {
+  if (Array.isArray(bodyParts) && bodyParts.length > 0) {
+    return bodyParts.map((item) => typeof item === "string" ? item : item.body_part_id).filter(Boolean);
+  }
+  const result = new Set();
+  for (const exercise of exercises) {
+    if (["深蹲", "腿举"].includes(exercise.raw_name)) {
+      result.add("leg");
+      result.add("glutes");
+    }
+    if (exercise.raw_name === "臀桥") result.add("glutes");
+    if (exercise.raw_name === "卧推") {
+      result.add("chest");
+      result.add("triceps");
+    }
+    if (["划船", "坐姿划船", "硬拉", "引体"].includes(exercise.raw_name)) result.add("back");
+    if (exercise.raw_name === "推举") result.add("shoulder");
+  }
+  return [...result];
+}
+
+function decideExecution(output, schemaIssues, safety, mockContext, dataContext) {
   if (schemaIssues.some((issue) => issue.level === "critical" || issue.level === "high")) {
     return {
       status: "blocked",
@@ -986,6 +1428,9 @@ function decideExecution(output, schemaIssues, safety, mockContext) {
       reason: unsupportedHighRisk ? "当前 MVP 不支持批量或覆盖类高风险动作" : output.reason || "当前请求被拒绝或无法稳定映射到可执行意图"
     };
   }
+
+  const dataDecision = buildDataExecutionDecision(output, dataContext);
+  if (dataDecision) return dataDecision;
 
   const mockBlock = buildMockBlockingDecision(output, mockContext);
   if (mockBlock) return mockBlock;
@@ -1014,6 +1459,156 @@ function decideExecution(output, schemaIssues, safety, mockContext) {
     reason: "可以交给后端工具执行或写入数据库",
     preview: buildReadyPreview(output, mockContext)
   };
+}
+
+function buildDataExecutionDecision(output, dataContext) {
+  if (output.intent === "query_schedule") {
+    return buildScheduleQueryDecision(output, dataContext.schedule_query);
+  }
+
+  if (output.intent === "schedule_lesson") {
+    return buildScheduleLessonDecision(output, dataContext);
+  }
+
+  if (output.intent === "record_training") {
+    return buildRecordTrainingDecision(output, dataContext);
+  }
+
+  return null;
+}
+
+function buildScheduleQueryDecision(output, query) {
+  if (!query || query.status === "needs_clarification") {
+    return {
+      status: "ask_clarification",
+      reason: query?.reason || output.clarification_question || "课程查询缺少必要范围",
+      clarification_question: output.clarification_question || query?.reason || "请补充要查询的日期、时间范围，或说明是上一节/下一节课。"
+    };
+  }
+  if (query.status === "not_found") {
+    return buildStudentClarification(query.student_match);
+  }
+  if (query.status === "ambiguous") {
+    return buildStudentClarification(query.student_match);
+  }
+
+  return {
+    status: "ready",
+    reason: "已从本地 lessons.json 查询课程。",
+    preview: `查询到 ${query.count} 节课程。`,
+    data_result: {
+      type: "schedule_query",
+      query_type: query.query_type,
+      student: query.student || null,
+      range: query.range || null,
+      count: query.count,
+      lessons: query.lessons
+    }
+  };
+}
+
+function buildScheduleLessonDecision(output, dataContext) {
+  const studentDecision = buildStudentClarification(dataContext.student_match);
+  if (studentDecision) return studentDecision;
+
+  const draft = dataContext.lesson_draft;
+  if (!draft || draft.status === "needs_clarification") {
+    return {
+      status: "ask_clarification",
+      reason: draft?.reason || output.clarification_question || "排课缺少必要日期或开始时间",
+      clarification_question: output.clarification_question || draft?.reason || "请补充课程日期和开始时间。"
+    };
+  }
+
+  if (dataContext.lesson_conflicts.length > 0) {
+    return {
+      status: "blocked",
+      reason: "新课程与本地已排课程冲突。",
+      data_result: {
+        type: "lesson_conflict",
+        proposed_lesson: draft.lesson,
+        conflicts: dataContext.lesson_conflicts
+      },
+      preview: `冲突课程：${formatLessonOptions(dataContext.lesson_conflicts)}`
+    };
+  }
+
+  const actionToken = randomUUID();
+  const action = {
+    type: "schedule_lesson",
+    next_action: "create_lesson",
+    lesson: draft.lesson,
+    confirmation_question: output.confirmation_question || `确认给${draft.lesson.student_name}安排 ${formatLessonTime(draft.lesson)} 的课程吗？`,
+    preview: `将写入 lessons.json：${draft.lesson.student_name} ${formatLessonTime(draft.lesson)}。`
+  };
+  return {
+    status: "requires_confirmation",
+    reason: "课程创建会写入本地 lessons.json，需要确认。",
+    action_token: actionToken,
+    confirmation_question: action.confirmation_question,
+    preview: action.preview,
+    action,
+    data_result: {
+      type: "lesson_create_preview",
+      lesson: draft.lesson,
+      conflicts: []
+    }
+  };
+}
+
+function buildRecordTrainingDecision(output, dataContext) {
+  const studentDecision = buildStudentClarification(dataContext.student_match);
+  if (studentDecision) return studentDecision;
+
+  const draft = dataContext.training_record_draft;
+  if (!draft || draft.status === "needs_clarification") {
+    return {
+      status: "ask_clarification",
+      reason: draft?.reason || output.clarification_question || "训练记录缺少必要字段",
+      clarification_question: output.clarification_question || draft?.reason || "请补充训练日期和训练内容。"
+    };
+  }
+
+  const actionToken = randomUUID();
+  const action = {
+    type: "record_training",
+    next_action: "record_training",
+    record: draft.record,
+    confirmation_question: output.confirmation_question || `确认写入${draft.record.student_name} ${draft.record.training_date} 的训练记录吗？`,
+    preview: `将写入 training-records.json：${draft.record.student_name} ${draft.record.training_date}。`
+  };
+  return {
+    status: "requires_confirmation",
+    reason: "训练记录创建会写入本地 training-records.json，需要确认。",
+    action_token: actionToken,
+    confirmation_question: action.confirmation_question,
+    preview: action.preview,
+    action,
+    data_result: {
+      type: "training_record_create_preview",
+      record: draft.record
+    }
+  };
+}
+
+function buildStudentClarification(studentMatch) {
+  if (!studentMatch || studentMatch.status === "not_checked" || studentMatch.status === "unique") return null;
+  if (studentMatch.status === "not_found") {
+    return {
+      status: "ask_clarification",
+      reason: studentMatch.reason,
+      clarification_question: `没有找到学员“${studentMatch.query}”。请确认学员姓名。`
+    };
+  }
+  if (studentMatch.status === "ambiguous") {
+    const options = studentMatch.matches.map((student, index) => `${index + 1}. ${student.name} (${student.student_id})`).join("；");
+    return {
+      status: "ask_clarification",
+      reason: studentMatch.reason,
+      clarification_question: `匹配到多个学员：${options}。请说明是哪一位。`
+    };
+  }
+  return null;
 }
 
 function buildMockBlockingDecision(output, mockContext) {
@@ -1183,12 +1778,61 @@ function buildMockExecutionResult(action) {
 }
 
 function formatLessonOptions(lessons) {
-  return lessons.map((lesson, index) => `${index + 1}. ${lesson.start_label}-${lesson.end_label}`).join("；");
+  return lessons.map((lesson, index) => `${index + 1}. ${formatLessonTime(lesson)}`).join("；");
+}
+
+function formatLessonTime(lesson) {
+  if (!lesson) return "-";
+  if (lesson.start_label || lesson.end_label) {
+    return `${lesson.start_label || lesson.start_at}-${lesson.end_label || lesson.end_at}`;
+  }
+  return `${formatDateTimeLabel(lesson.start_at)}-${formatTimeLabel(lesson.end_at)}`;
+}
+
+function formatDateTimeLabel(value) {
+  if (!value) return "-";
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!match) return value;
+  return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
+}
+
+function formatTimeLabel(value) {
+  if (!value) return "-";
+  const match = value.match(/T(\d{2}):(\d{2})/);
+  return match ? `${match[1]}:${match[2]}` : value;
+}
+
+async function executeConfirmedAction(action) {
+  if (action.type === "schedule_lesson") {
+    const lesson = await createLesson(action.lesson);
+    return {
+      operation: "create_lesson",
+      persisted: true,
+      lesson,
+      message: "已写入 lessons.json。"
+    };
+  }
+
+  if (action.type === "record_training") {
+    const record = await createTrainingRecord(action.record);
+    return {
+      operation: "record_training",
+      persisted: true,
+      record,
+      message: "已写入 training-records.json。"
+    };
+  }
+
+  return {
+    status: "unsupported",
+    operation: action.type || "unknown",
+    persisted: false,
+    message: "当前确认接口只支持 schedule_lesson 和 record_training 的本地写入。"
+  };
 }
 
 async function persistEvent(result) {
-  await mkdir(dataDir, { recursive: true });
-  await appendFile(eventsPath, `${JSON.stringify(result)}\n`, "utf8");
+  await appendIntentEvent(result);
 }
 
 async function handleStatic(req, res) {
@@ -1245,5 +1889,5 @@ server.on("error", (error) => {
 
 server.listen(PORT, () => {
   console.log(`Intent MVP running at http://localhost:${PORT}`);
-  console.log(LLM_API_KEY ? `LLM provider: ${LLM_API_TYPE} ${LLM_BASE_URL} (${MODEL})` : "LLM provider: local mock, set LLM_API_KEY for real LLM testing");
+  console.log(FORCE_MOCK_LLM || !LLM_API_KEY ? "LLM provider: local mock, set LLM_API_KEY for real LLM testing" : `LLM provider: ${LLM_API_TYPE} ${LLM_BASE_URL} (${MODEL})`);
 });

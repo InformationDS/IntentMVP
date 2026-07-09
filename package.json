@@ -10,7 +10,8 @@
     "lint:intent-kb": "node scripts/lint-intent-kb.mjs",
     "generate:intent-evals": "node scripts/generate-intent-eval-cases.mjs",
     "eval:intent-kb": "node scripts/eval-intent-kb.mjs",
-    "smoke:e2e": "node scripts/smoke-e2e.mjs"
+    "smoke:e2e": "node scripts/smoke-e2e.mjs",
+    "smoke:local-data": "node scripts/smoke-local-data.mjs"
   },
   "engines": {
     "node": ">=20"

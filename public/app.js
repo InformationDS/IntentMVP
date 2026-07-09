@@ -20,6 +20,7 @@ const summary = document.querySelector("#summary");
 const safety = document.querySelector("#safety");
 const schemaIssues = document.querySelector("#schemaIssues");
 const slotsSummary = document.querySelector("#slotsSummary");
+const dataLayer = document.querySelector("#dataLayer");
 const jsonOutput = document.querySelector("#jsonOutput");
 const confirmOutput = document.querySelector("#confirmOutput");
 const providerStatus = document.querySelector("#providerStatus");
@@ -111,6 +112,82 @@ function renderSlots(result) {
   slotsSummary.innerHTML = `<dl class="summary compact">${rows.map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(String(value))}</dd>`).join("")}</dl>`;
 }
 
+function renderDataLayer(result) {
+  const context = result.data_context || {};
+  const decision = result.execution_decision || {};
+  const student = context.student_match;
+  const blocks = [];
+
+  if (student) {
+    blocks.push(renderInfoBlock("学员匹配", [
+      ["状态", student.status],
+      ["输入姓名", student.query || "-"],
+      ["匹配结果", student.matches?.length ? student.matches.map((item) => `${item.name} / ${item.student_id}`).join("；") : "-"]
+    ]));
+  }
+
+  if (decision.data_result?.type === "schedule_query") {
+    blocks.push(renderLessonsBlock("查询课程结果", decision.data_result.lessons || [], decision.data_result.count));
+  }
+
+  if (decision.data_result?.type === "lesson_create_preview") {
+    blocks.push(renderInfoBlock("课程创建预览", lessonRows(decision.data_result.lesson)));
+  }
+
+  if (decision.data_result?.type === "lesson_conflict") {
+    blocks.push(renderInfoBlock("待创建课程", lessonRows(decision.data_result.proposed_lesson)));
+    blocks.push(renderLessonsBlock("冲突课程", decision.data_result.conflicts || [], decision.data_result.conflicts?.length || 0));
+  }
+
+  if (decision.data_result?.type === "training_record_create_preview") {
+    const record = decision.data_result.record;
+    blocks.push(renderInfoBlock("训练记录预览", [
+      ["学员", `${record.student_name} / ${record.student_id}`],
+      ["日期", record.training_date],
+      ["部位", record.body_parts?.join("、") || "-"],
+      ["动作", record.exercises?.map((item) => `${item.raw_name || "-"} ${item.weight ?? "-"}${item.weight_unit || ""} ${item.sets ?? "-"}组${item.reps ?? "-"}次`).join("；") || "-"],
+      ["总结", record.summary || "-"]
+    ]));
+  }
+
+  dataLayer.innerHTML = blocks.length ? blocks.join("") : '<div class="badge">暂无本地数据读写结果</div>';
+}
+
+function renderInfoBlock(title, rows) {
+  return `
+    <section class="data-block">
+      <h3>${escapeHtml(title)}</h3>
+      <dl class="summary compact">
+        ${rows.map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(String(value ?? "-"))}</dd>`).join("")}
+      </dl>
+    </section>
+  `;
+}
+
+function renderLessonsBlock(title, lessons, count) {
+  return `
+    <section class="data-block">
+      <h3>${escapeHtml(title)}（${Number(count) || 0}）</h3>
+      ${
+        lessons.length
+          ? `<ul class="data-list">${lessons.map((lesson) => `<li>${escapeHtml(lesson.student_name)}：${escapeHtml(formatLesson(lesson))} / ${escapeHtml(lesson.status || "-")} / ${escapeHtml(lesson.topic || "-")}</li>`).join("")}</ul>`
+          : '<div class="badge">没有匹配课程</div>'
+      }
+    </section>
+  `;
+}
+
+function lessonRows(lesson) {
+  if (!lesson) return [["课程", "-"]];
+  return [
+    ["学员", `${lesson.student_name} / ${lesson.student_id}`],
+    ["时间", formatLesson(lesson)],
+    ["状态", lesson.status || "-"],
+    ["主题", lesson.topic || "-"],
+    ["备注", lesson.note || "-"]
+  ];
+}
+
 function renderResult(result) {
   latestResult = result;
   providerStatus.textContent = result.llm.warning ? "Mock 模式" : `${result.llm.provider}${result.llm.model ? ` / ${result.llm.model}` : ""}`;
@@ -121,6 +198,7 @@ function renderResult(result) {
   renderSafety(result);
   renderSchemaIssues(result);
   renderSlots(result);
+  renderDataLayer(result);
   jsonOutput.textContent = JSON.stringify(result, null, 2);
 }
 
@@ -188,6 +266,20 @@ function summarizeValue(value) {
 function summarizeMatch(match) {
   if (!match) return "-";
   return `${match.status || "-"}${match.matches?.length ? ` / ${match.matches.length} match(es)` : ""}${match.reason ? ` / ${match.reason}` : ""}`;
+}
+
+function formatLesson(lesson) {
+  return `${formatDateTime(lesson.start_at)}-${formatTime(lesson.end_at)}`;
+}
+
+function formatDateTime(value) {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  return match ? `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}` : String(value || "-");
+}
+
+function formatTime(value) {
+  const match = String(value || "").match(/T(\d{2}):(\d{2})/);
+  return match ? `${match[1]}:${match[2]}` : String(value || "-");
 }
 
 function escapeHtml(value) {

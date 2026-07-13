@@ -2,6 +2,7 @@ import type {
   Clock, ExecutionOutcome, IdGenerator, IntentCandidate, IntentExecutor, IntentInterpreter
 } from "@intent-mvp/contracts";
 import type { Conversation, PendingAction, Repositories } from "@intent-mvp/domain";
+import { decide, type Decision } from "@intent-mvp/intent-engine";
 import { createPendingAction, currentTargetVersion, isExpired, readPendingCandidate } from "./pending-actions.js";
 import { mergeSlots, reduceConversation } from "./state-machine.js";
 
@@ -18,6 +19,7 @@ export interface ConversationOrchestratorDependencies {
   clock: Clock;
   ids: IdGenerator;
   executors: ExecutorResolver;
+  prepareCandidate?: (candidate: IntentCandidate) => Promise<IntentCandidate> | IntentCandidate;
 }
 
 export interface HandleMessageInput {
@@ -73,7 +75,10 @@ export function createConversationOrchestrator(
         content: input.text,
         createdAt: deps.clock.now().toISOString()
       });
-      const candidate = await interpretWithSafeContinuation(deps, conversation, input.text);
+      const interpreted = await interpretWithSafeContinuation(deps, conversation, input.text);
+      const prepared = await deps.prepareCandidate?.(interpreted) ?? interpreted;
+      const decision = decide(prepared);
+      const candidate = applyDecision(prepared, decision);
       const isNewIntent = activeIntent(conversation) !== undefined && activeIntent(conversation) !== candidate.intent;
       if (isNewIntent) cancelStoredPendingAction(deps, conversation);
       const slots = mergeSlots(isNewIntent ? {} : publicSlots(conversation.slots), candidate.slots);
@@ -93,16 +98,29 @@ export function createConversationOrchestrator(
         });
         deps.repositories.pendingActions.create(action);
         const updated = replaceConversation(deps, conversation, state, slotsWithMetadata(slots, candidate.intent, action.id));
+        recordIntentEvent(deps, updated.id, candidate.intent, "awaiting_confirmation", input.idempotencyKey);
         return { conversationId: updated.id, state, candidate, pendingAction: action };
       }
       const updated = replaceConversation(deps, conversation, state, slotsWithMetadata(slots, candidate.intent));
       if (state === "awaiting_clarification") {
+        recordIntentEvent(deps, updated.id, candidate.intent, "awaiting_clarification", input.idempotencyKey);
         return { conversationId: updated.id, state, candidate };
+      }
+      if (decision.kind === "reject") {
+        const outcome: ExecutionOutcome = {
+          kind: "rejected",
+          message: "该操作已被安全策略拒绝。",
+          error: { code: decision.code, retryable: false }
+        };
+        const terminal = replaceConversation(deps, updated, reduceConversation(state, { type: "REJECT" }), slots);
+        recordIntentEvent(deps, terminal.id, candidate.intent, "rejected", input.idempotencyKey);
+        return { conversationId: terminal.id, state: terminal.state, candidate, outcome };
       }
 
       const executor = deps.executors.resolve(candidate.intent);
       if (!executor) {
         const failed = replaceConversation(deps, updated, reduceConversation(state, { type: "EXECUTION_FAILED" }), slots);
+        recordIntentEvent(deps, failed.id, candidate.intent, "failed", input.idempotencyKey);
         return { conversationId: failed.id, state: failed.state, candidate, outcome: unsupportedOutcome(candidate) };
       }
       const outcome = await executor.execute({
@@ -111,6 +129,7 @@ export function createConversationOrchestrator(
         idempotencyKey: input.idempotencyKey ?? deps.ids.next("execution")
       });
       const terminal = replaceConversation(deps, updated, outcomeState(state, outcome), slots);
+      recordIntentEvent(deps, terminal.id, candidate.intent, outcome.kind, input.idempotencyKey);
       return { conversationId: terminal.id, state: terminal.state, candidate, outcome };
     },
 
@@ -146,10 +165,23 @@ export function createConversationOrchestrator(
         idempotencyKey: action.idempotencyKey ?? input.idempotencyKey
       });
       const conversation = deps.repositories.conversations.findById(action.conversationId);
-      if (conversation) replaceConversation(deps, conversation, outcomeState(conversation.state, outcome), conversation.slots);
+      if (conversation) {
+        const terminal = replaceConversation(deps, conversation, outcomeState(conversation.state, outcome), conversation.slots);
+        recordIntentEvent(deps, terminal.id, action.intent, outcome.kind, input.idempotencyKey);
+      }
       return { code: "COMPLETED", outcome };
     }
   };
+}
+
+function applyDecision(candidate: IntentCandidate, decision: Decision): IntentCandidate {
+  if (decision.kind === "clarify") {
+    return { ...candidate, needs_clarification: true, clarification_question: candidate.clarification_question ?? "请补充必要信息。", needs_confirmation: false, confirmation_question: null, next_action: "ask_clarification" } as IntentCandidate;
+  }
+  if (decision.kind === "confirm") {
+    return { ...candidate, needs_clarification: false, clarification_question: null, needs_confirmation: true, confirmation_question: candidate.confirmation_question ?? "请确认该操作。", next_action: decision.nextAction } as IntentCandidate;
+  }
+  return { ...candidate, needs_clarification: false, clarification_question: null, needs_confirmation: false, confirmation_question: null, next_action: decision.nextAction } as IntentCandidate;
 }
 
 function findOrCreateConversation(deps: ConversationOrchestratorDependencies, requestedId: string | undefined): Conversation {
@@ -270,4 +302,20 @@ function unsupportedOutcome(candidate: IntentCandidate): ExecutionOutcome {
     message: `No executor is registered for ${candidate.intent}`,
     error: { code: "EXECUTOR_NOT_FOUND", retryable: false }
   };
+}
+
+function recordIntentEvent(
+  deps: ConversationOrchestratorDependencies,
+  conversationId: string,
+  intent: IntentCandidate["intent"],
+  outcome: string,
+  idempotencyKey: string | undefined
+): void {
+  const intentEvents = deps.repositories.intentEvents;
+  if (!intentEvents) return;
+  const now = deps.clock.now().toISOString();
+  intentEvents.create({
+    id: deps.ids.next("intent_event"), conversationId, eventType: "conversation_outcome", intent,
+    payload: { outcome }, idempotencyKey: idempotencyKey ?? null, createdAt: now
+  });
 }

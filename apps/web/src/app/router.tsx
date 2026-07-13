@@ -7,14 +7,9 @@ import { LessonsPage } from "../features/lessons/LessonsPage.js";
 import { StudentsPage } from "../features/students/StudentsPage.js";
 import { TrainingRecordsPage } from "../features/training/TrainingRecordsPage.js";
 import { AppShell } from "./AppShell.js";
+import { BrowserAssistantApi, activityApi, configurationApi } from "../api/adapters.js";
 
-const unavailable = () => Promise.reject(new Error("API 尚未接线"));
-const activityApi: ActivityPageApi = { listActivity: unavailable, getAuditDetail: unavailable };
-const configurationApi: ConfigurationPageApi = {
-  getConfiguration: unavailable, updateConfiguration: unavailable, addExercise: unavailable,
-  updateExercise: unavailable, deactivateExercise: unavailable, clearLlmKey: unavailable,
-  testLlmConnection: unavailable
-};
+const assistantApi = new BrowserAssistantApi();
 
 export const appRoutes: RouteObject[] = [
   {
@@ -22,7 +17,7 @@ export const appRoutes: RouteObject[] = [
     element: <AppShell />,
     children: [
       { index: true, element: <Navigate replace to="/assistant" /> },
-      { path: "assistant", element: <AssistantPage /> },
+      { path: "assistant", element: <AssistantPage api={assistantApi} /> },
       { path: "lessons", element: <LessonsPage /> },
       { path: "students", element: <StudentsPage /> },
       { path: "training-records", element: <TrainingRecordsPage /> },

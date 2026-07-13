@@ -79,6 +79,9 @@ const unavailableApi: AssistantPageApi = {
 };
 
 function messageFor(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error && error.code === "LLM_NOT_CONFIGURED") {
+    return "尚未配置 LLM，请前往系统配置页面完成设置。";
+  }
   if (typeof error === "object" && error !== null && "userMessage" in error && typeof error.userMessage === "string") {
     return error.userMessage;
   }
@@ -175,7 +178,7 @@ export function AssistantPage({ api = unavailableApi, onNavigate }: AssistantPag
     <section aria-label="AI 助手">
       <h1>AI 助手</h1>
       {loading ? <p>正在恢复会话…</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p role="alert">{error}{error.includes("配置 LLM") ? <> <a href="/configuration">前往系统配置</a></> : null}</p> : null}
       <ol aria-label="会话消息">
         {messages.map((message) => <li key={message.id}>{message.content}</li>)}
       </ol>

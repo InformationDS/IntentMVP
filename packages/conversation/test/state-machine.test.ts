@@ -139,6 +139,22 @@ function createHarness(options: {
 }
 
 describe("pending action confirmation", () => {
+  it("uses the deterministic policy to reject a critical candidate before resolving an executor", async () => {
+    const harness = createHarness({ candidates: [candidate({
+      intent: "delete_record",
+      risk_level: "low",
+      needs_confirmation: false,
+      confirmation_question: null,
+      next_action: "reject"
+    })] });
+
+    const result = await harness.orchestrator.handleMessage({ text: "delete it" });
+
+    expect(result.state).toBe("rejected");
+    expect(result.outcome).toMatchObject({ kind: "rejected" });
+    expect(harness.execute).not.toHaveBeenCalled();
+  });
+
   it("does not execute a stale target", async () => {
     const harness = createHarness({ targetVersion: 3 });
     const created = await harness.orchestrator.handleMessage({

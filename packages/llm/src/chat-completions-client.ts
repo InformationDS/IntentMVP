@@ -5,6 +5,7 @@ import type {
 } from "@intent-mvp/contracts";
 
 export type LlmProtocolErrorCode =
+  | "LLM_NOT_CONFIGURED"
   | "LLM_TIMEOUT"
   | "LLM_RATE_LIMITED"
   | "LLM_INVALID_RESPONSE";

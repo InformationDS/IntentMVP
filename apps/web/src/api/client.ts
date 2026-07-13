@@ -34,6 +34,7 @@ export interface ApiClientOptions {
 
 export interface ApiClient {
   get<TSchema extends Type.TSchema>(path: string, schema: TSchema): Promise<Type.Static<TSchema>>;
+  post<TSchema extends Type.TSchema>(path: string, body: unknown, schema: TSchema): Promise<Type.Static<TSchema>>;
 }
 
 function joinUrl(baseUrl: string, path: string): string {
@@ -56,11 +57,15 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const requestFetch = options.fetch ?? globalThis.fetch;
 
   return {
-    async get<TSchema extends Type.TSchema>(path: string, schema: TSchema): Promise<Type.Static<TSchema>> {
+    get: <TSchema extends Type.TSchema>(path: string, schema: TSchema) => request(path, schema),
+    post: <TSchema extends Type.TSchema>(path: string, body: unknown, schema: TSchema) => request(path, schema, { method: "POST", body: JSON.stringify(body) })
+  };
+
+  async function request<TSchema extends Type.TSchema>(path: string, schema: TSchema, init: RequestInit = {}): Promise<Type.Static<TSchema>> {
       let response: Response;
       try {
         response = await requestFetch(joinUrl(options.baseUrl, path), {
-          headers: { accept: "application/json" }
+          ...init, headers: { accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) }
         });
       } catch {
         throw new ApiError({
@@ -84,8 +89,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
 
       return parseSuccess(body, schema);
-    }
-  };
+  }
 }
 
 export const apiClient = createApiClient({ baseUrl: "/api" });

@@ -33,4 +33,18 @@ describe("apiClient", () => {
       userMessage: "暂时无法完成请求，请稍后重试。"
     });
   });
+
+  it("posts JSON and validates the response through the supplied schema", async () => {
+    let request: RequestInit | undefined;
+    const client = createApiClient({
+      baseUrl: "/api",
+      fetch: async (_input, init) => {
+        request = init;
+        return new Response(JSON.stringify({ greeting: "saved" }), { headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await expect(client.post("/greeting", { name: "小王" }, GreetingSchema)).resolves.toEqual({ greeting: "saved" });
+    expect(request).toMatchObject({ method: "POST", body: JSON.stringify({ name: "小王" }) });
+  });
 });

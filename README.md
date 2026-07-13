@@ -1,76 +1,33 @@
 # Intent MVP
 
-这个 MVP 用来测试：
+本项目是本地单用户教练助手 MVP。LLM 仅通过 OpenAI-compatible `/chat/completions` 产生候选 intent 和 slots；风险、追问、确认、拒绝与业务写入由后端确定性规则控制。
 
-- LLM 是否能把教练自然语言套进固定意图库。
-- 正则/规则是否能识别危险动作和异常值。
-- 后端是否能把结果转成稳定的结构化 JSON。
-
-## 运行
+## Windows 本地运行
 
 ```powershell
-node server.mjs
+pnpm.cmd install
+pnpm.cmd run dev
 ```
 
-打开：
+打开 Web：`http://127.0.0.1:5173`；API health：`http://127.0.0.1:3000/api/health`。
 
-```text
-http://localhost:5178
-```
+首次启动会自动迁移 SQLite。进入“系统配置”页面填写一套 Base URL、模型和 API Key；Key 只写入本地 secret 文件，留空保存会保留旧 Key，清除使用独立操作。未配置 LLM 时应用不会静默使用 mock。
 
-如需测试真实 LLM，可以直接设置环境变量。OpenAI Responses API 示例：
+## 验证与构建
 
 ```powershell
-$env:LLM_API_TYPE="responses"
-$env:LLM_BASE_URL="https://api.openai.com/v1"
-$env:LLM_API_KEY="sk-your-key"
-$env:LLM_MODEL="gpt-4.1-mini"
-node server.mjs
+pnpm.cmd run verify:build
 ```
 
-第三方 OpenAI-compatible Chat Completions API 示例：
+该命令运行类型检查、单元测试、集成测试和生产构建。它不代表真实第三方 LLM、完整 Playwright 旅程或最终 MVP 验收已经通过。
 
-```powershell
-$env:LLM_API_TYPE="chat_completions"
-$env:LLM_BASE_URL="https://api.deepseek.com/v1"
-$env:LLM_API_KEY="your-third-party-key"
-$env:LLM_MODEL="deepseek-chat"
-node server.mjs
-```
+## 本地数据与备份
 
-也可以复制 `.env.example` 为 `.env`，然后在 `.env` 里填写这些字段，再启动：
+- SQLite：`data/intent-mvp.sqlite`
+- API Key：`data/secrets/llm.json`
 
-```powershell
-node server.mjs
-```
+两个路径均已 Git 忽略。停止应用后，将整个 `data` 文件夹复制到安全的本地备份位置即可恢复数据；不要将 `llm.json` 提交、发送或写入日志。使用 `Ctrl+C` 停止开发服务，API 会关闭 Fastify 和 SQLite。
 
-未设置 `LLM_API_KEY` 时，系统会使用本地 mock，只用于验证界面和正则校验链路。
+## 支持范围
 
-## 意图库
-
-详细设计见 [docs/intent-kb/README.md](docs/intent-kb/README.md)。
-
-- `schedule_lesson`：安排课程
-- `record_training`：记录训练
-- `query_schedule`：查询课程
-- `query_student_recent_status`：查询学员近况
-- `update_lesson`：修改课程
-- `cancel_lesson`：取消课程
-- `delete_record`：删除记录
-- `unknown`：无法判断
-
-## 安全策略
-
-LLM 只生成候选结构化动作，不直接写数据库。后端会阻断或要求确认：
-
-- 取消课程
-- 删除记录
-- 批量修改/批量取消
-- 覆盖、重置、清空
-- 异常数值，例如负重量、异常课程时长
-
-每次识别结果会追加写入：
-
-```text
-data/intent-events.jsonl
-```
+只支持单用户、本地 SQLite 和单套活动 LLM 配置。管理页的课程、学员和训练记录为只读，业务变更统一经 AI 助手完成。取消课程和修改训练记录需要确认；critical intent 会被拒绝且不得写入业务数据。

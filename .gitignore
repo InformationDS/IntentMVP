@@ -1,6 +1,13 @@
 .env
+.env*
 node_modules/
-data/*.jsonl
+dist/
+data/
+artifacts/
+playwright-report/
+test-results/
+.superpowers/
+.pnpm-store/
 .agents/
 .codex/
 *.log

@@ -1,19 +1,29 @@
 {
-  "name": "intent-mvp",
-  "version": "0.1.0",
+  "name": "intent-mvp-rebuild",
   "private": true,
-  "type": "module",
-  "scripts": {
-    "start": "node server.mjs",
-    "dev": "node server.mjs",
-    "check": "node --check server.mjs",
-    "lint:intent-kb": "node scripts/lint-intent-kb.mjs",
-    "generate:intent-evals": "node scripts/generate-intent-eval-cases.mjs",
-    "eval:intent-kb": "node scripts/eval-intent-kb.mjs",
-    "smoke:e2e": "node scripts/smoke-e2e.mjs",
-    "smoke:local-data": "node scripts/smoke-local-data.mjs"
-  },
+  "packageManager": "pnpm@11.7.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=24.15 <25"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter @intent-mvp/api --filter @intent-mvp/web dev",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test:unit": "pnpm -r --if-present test:unit",
+    "test:integration": "pnpm -r --if-present test:integration",
+    "test:e2e": "playwright test",
+    "eval:real-llm": "tsx tests/real-llm/run-eval.ts",
+    "build": "pnpm -r --if-present build",
+    "verify:build": "node scripts/verify-build.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^26.1.1",
+    "jsdom": "^29.1.1",
+    "tsx": "^4.23.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.10"
   }
 }

@@ -1,0 +1,23 @@
+{
+  "name": "@intent-mvp/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test:integration": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@fastify/type-provider-typebox": "^6.1.0",
+    "@intent-mvp/configuration": "workspace:*",
+    "@intent-mvp/contracts": "workspace:*",
+    "@intent-mvp/conversation": "workspace:*",
+    "@intent-mvp/database": "workspace:*",
+    "@intent-mvp/domain": "workspace:*",
+    "@intent-mvp/intent-engine": "workspace:*",
+    "@intent-mvp/llm": "workspace:*",
+    "fastify": "^5.10.0",
+    "typebox": "^1.3.6"
+  }
+}

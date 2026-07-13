@@ -5,7 +5,7 @@ const navigationEntries = [
   { to: "/lessons", label: "课程管理" },
   { to: "/students", label: "学员管理" },
   { to: "/training-records", label: "训练记录" },
-  { to: "/activity", label: "活动记录" },
+  { to: "/activity", label: "操作记录" },
   { to: "/configuration", label: "系统配置" }
 ] as const;
 

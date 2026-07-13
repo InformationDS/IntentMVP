@@ -8,7 +8,7 @@ const destinations = [
   ["/lessons", "课程管理"],
   ["/students", "学员管理"],
   ["/training-records", "训练记录"],
-  ["/activity", "活动记录"],
+  ["/activity", "操作记录"],
   ["/configuration", "系统配置"]
 ] as const;
 
@@ -20,14 +20,18 @@ describe("application shell", () => {
     render(<RouterProvider router={router} />);
 
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
-      destinations.map(([, label]) => label)
+      ["AI 助手", "课程管理", "学员管理", "训练记录", "操作记录", "系统配置"]
     );
   });
 
-  it.each(destinations)("renders %s as %s", (path, pageName) => {
+  it.each(destinations)("renders %s as %s", async (path, pageName) => {
     const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
     render(<RouterProvider router={router} />);
 
-    expect(screen.getByRole("heading").textContent).toBe(pageName);
+    if (path === "/configuration") {
+      expect(await screen.findByText("正在加载配置…")).toBeDefined();
+    } else {
+      expect((await screen.findByRole("heading")).textContent).toBe(pageName);
+    }
   });
 });

@@ -153,6 +153,9 @@ importers:
       '@intent-mvp/llm':
         specifier: workspace:*
         version: link:../llm
+      typebox:
+        specifier: ^1.3.6
+        version: 1.3.6
 
   packages/llm:
     dependencies:

@@ -29,6 +29,9 @@ function registerApplicationRoutes(app: FastifyInstance, container: ReturnType<t
   });
   app.post<{ Params: { id: string }; Body: { text?: string; idempotencyKey?: string } }>("/api/conversations/:id/messages", async (request, reply) => {
     if (!request.body?.text) return reply.code(400).send({ code: "VALIDATION_ERROR", message: "text is required", retryable: false, details: {} });
+    if (!container.repositories.conversations.findById(request.params.id)) {
+      return reply.code(404).send({ code: "TARGET_NOT_FOUND", message: "未找到会话", retryable: false, details: {} });
+    }
     try {
       return reply.send(await orchestrator.handleMessage({
         conversationId: request.params.id, text: request.body.text,
@@ -38,7 +41,7 @@ function registerApplicationRoutes(app: FastifyInstance, container: ReturnType<t
       const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "INTERNAL_ERROR";
       const retryable = typeof error === "object" && error !== null && "retryable" in error && typeof error.retryable === "boolean" ? error.retryable : false;
       const message = code === "LLM_NOT_CONFIGURED" ? "请先在系统配置页面完成 LLM 配置。" : "无法处理本次请求。";
-      return reply.code(code === "LLM_NOT_CONFIGURED" ? 409 : 500).send({ code, message, retryable, details: {} });
+      return reply.code(code === "LLM_NOT_CONFIGURED" ? 409 : code === "TARGET_NOT_FOUND" ? 404 : 500).send({ code, message: code === "TARGET_NOT_FOUND" ? "未找到会话" : message, retryable, details: {} });
     }
   });
   app.get<{ Params: { id: string } }>("/api/conversations/:id", async (request, reply) => {

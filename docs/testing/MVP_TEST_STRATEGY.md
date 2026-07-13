@@ -66,6 +66,10 @@ Test Task 不把 Build 测试作为最终验收，但先运行它们以确认测
 
 ### Layer 3：独立 API 黑盒测试
 
+```powershell
+node_modules\.bin\vitest.cmd run tests\api\independent-api.test.ts
+```
+
 Test Task 在 `tests/api/**` 中创建只通过 HTTP 调用系统的测试，覆盖：
 
 - 会话创建、续接和恢复。
@@ -88,6 +92,10 @@ pnpm.cmd run test:e2e
 按照 `MVP_REAL_LLM_EVAL.md` 执行。真实 LLM 不对实际本地数据库写入，所有变更都落在本次临时数据目录。
 
 ### Layer 6：恢复与安全测试
+
+```powershell
+node_modules\.bin\vitest.cmd run tests\resilience\recovery-security.test.ts
+```
 
 - 对话追问状态刷新恢复。
 - 待确认操作刷新恢复。

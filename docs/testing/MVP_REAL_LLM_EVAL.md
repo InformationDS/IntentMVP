@@ -61,7 +61,9 @@ artifacts/real-llm/report.json
 artifacts/real-llm/report.md
 ```
 
-运行器通过公开 API 发消息，不直接调用 `packages/llm`，从而覆盖 HTTP、会话、KB、解析、规范化和安全决策。写 intent 在临时数据库中执行；每个 case 后检查业务表和审计表。
+运行器通过公开 API 发业务消息，不直接调用 interpreter、domain 或 repository 来取得业务结果，从而覆盖 HTTP、会话、KB、解析、规范化和安全决策。测试运行时可以创建第三方 `ChatCompletionsClient`，并通过现有 `createContainer({ llm })` 边界注入；这只用于隔离配置与记录每次模型调用延迟。写 intent 在临时数据库中执行；每个 case 后按行快照比较业务表和审计表。
+
+默认评测诊断超时为 60 秒，可用 `INTENT_MVP_EVAL_TIMEOUT_MS` 在 5,000–120,000 ms 范围内覆盖。该值只属于 Test Task 诊断运行时，不改变生产默认值或 MVP 阈值。报告同时记录每次模型调用耗时、错误码、返回 JSON 的字段结构和 Schema 失败路径，但不记录第三方原始响应、Authorization Header 或 API Key。
 
 运行：
 

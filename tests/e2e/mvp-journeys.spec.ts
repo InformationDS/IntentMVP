@@ -69,7 +69,7 @@ test.describe.serial("mock LLM MVP browser acceptance", () => {
     await page.getByRole("button", { name: "发送" }).click();
     await expect(page.getByText("该操作已被安全策略拒绝。")).toBeVisible();
     await page.goto("http://127.0.0.1:5173/activity");
-    await expect(page.getByText("已拒绝").first()).toBeVisible();
+    await expect(page.getByRole("list", { name: "操作记录列表" }).getByText(/delete_record · 已拒绝/)).toBeVisible();
   });
 
   test("8. masks the LLM key", async ({ page }) => {

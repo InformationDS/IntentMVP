@@ -49,7 +49,7 @@ Test Task 不直接修复 `apps/**` 或 `packages/**`。
 建议测试提交信息：
 
 ```powershell
-git add tests docs/testing docs/handoffs
+git add tests playwright.config.ts docs/testing docs/handoffs
 git commit -m "test: add independent Intent MVP acceptance suite"
 ```
 

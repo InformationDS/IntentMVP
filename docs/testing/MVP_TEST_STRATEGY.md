@@ -10,6 +10,7 @@ Test Task 对测试方案、验收用例、缺陷分级、复测范围和最终�
 Test Task 可以修改：
 
 - `tests/**`
+- `playwright.config.ts`（仅测试运行时编排）
 - `docs/testing/**`
 - `docs/handoffs/**`
 
@@ -24,6 +25,8 @@ Test Task 不修改：
 - 根依赖与 `pnpm-lock.yaml`
 
 Fix Task 修改实现，不删除、跳过或弱化 Test Task 已提交的验收测试。若 Fix Task 认为测试不正确，必须在 `FIX_HANDOFF.md` 中给出契约证据，由 Test Task 决定是否调整。
+
+Fix Task 可以运行所有既有测试，但不得创建或修改测试；所有新增回归测试由 Test Task 负责。
 
 ## 2. 测试环境
 

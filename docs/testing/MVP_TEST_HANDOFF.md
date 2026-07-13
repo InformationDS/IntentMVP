@@ -37,7 +37,7 @@ Test 主 agent 的执行顺序：
 2. 运行 `pnpm.cmd install --frozen-lockfile`。
 3. 运行 `pnpm.cmd run verify:build`。
 4. 创建 `tests/api/**` 独立 API 黑盒测试。
-5. 创建 `tests/e2e/**` Playwright 浏览器测试。
+5. 创建 `tests/e2e/**` Playwright 浏览器测试，并可修改根 `playwright.config.ts` 作为 Test Task 专用测试运行时资产。
 6. 创建 `tests/real-llm/**` 评测运行器与扩展语料。
 7. 按测试策略顺序执行。
 8. 将所有失败整理到 `docs/handoffs/TEST_REPORT.md`。
@@ -81,7 +81,7 @@ Fix 主 agent 必须：
 3. 将同一根因的多个 case 合并处理。
 4. 只修改有证据支持的实现路径。
 5. 保持 `packages/contracts/**` 和 `docs/intent-kb/**` 不变。
-6. 不修改 `tests/**`；对测试有异议时写入 Fix handoff。
+6. 可以运行所有既有测试，但不创建或修改 `tests/**`、`playwright.config.ts` 或 `docs/testing/**`；对测试有异议时写入 Fix handoff。
 7. 每修复一个根因，运行对应失败用例和相关模块回归。
 8. 最后运行 `pnpm.cmd run verify:build`。
 9. 写入 `docs/handoffs/FIX_HANDOFF.md`。

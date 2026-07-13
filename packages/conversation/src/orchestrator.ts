@@ -67,6 +67,9 @@ export function createConversationOrchestrator(
         }
       }
 
+      const replayed = findCompletedReplay(deps, input);
+      if (replayed) return replayed;
+
       const conversation = findOrCreateConversation(deps, input.conversationId);
       deps.repositories.conversationMessages.create({
         id: deps.ids.next("message"),
@@ -129,7 +132,12 @@ export function createConversationOrchestrator(
         idempotencyKey: input.idempotencyKey ?? deps.ids.next("execution")
       });
       const terminal = replaceConversation(deps, updated, outcomeState(state, outcome), slots);
-      recordIntentEvent(deps, terminal.id, candidate.intent, outcome.kind, input.idempotencyKey);
+      recordIntentEvent(deps, terminal.id, candidate.intent, outcome.kind, input.idempotencyKey, {
+        conversationId: terminal.id,
+        state: terminal.state,
+        candidate,
+        outcome
+      });
       return { conversationId: terminal.id, state: terminal.state, candidate, outcome };
     },
 
@@ -304,18 +312,38 @@ function unsupportedOutcome(candidate: IntentCandidate): ExecutionOutcome {
   };
 }
 
+function findCompletedReplay(
+  deps: ConversationOrchestratorDependencies,
+  input: HandleMessageInput
+): HandleMessageResult | undefined {
+  if (!input.conversationId || !input.idempotencyKey || !deps.repositories.intentEvents) return undefined;
+  const event = deps.repositories.intentEvents.list({ conversationId: input.conversationId })
+    .find((entry) => entry.idempotencyKey === input.idempotencyKey);
+  const replay = event?.payload.replay;
+  if (!replay || typeof replay !== "object" || Array.isArray(replay)) return undefined;
+  const value = replay as Record<string, unknown>;
+  if (typeof value.state !== "string" || !value.candidate || typeof value.candidate !== "object" || !value.outcome || typeof value.outcome !== "object") return undefined;
+  return {
+    conversationId: input.conversationId,
+    state: value.state as Conversation["state"],
+    candidate: value.candidate as IntentCandidate,
+    outcome: value.outcome as ExecutionOutcome
+  };
+}
+
 function recordIntentEvent(
   deps: ConversationOrchestratorDependencies,
   conversationId: string,
   intent: IntentCandidate["intent"],
   outcome: string,
-  idempotencyKey: string | undefined
+  idempotencyKey: string | undefined,
+  replay?: HandleMessageResult
 ): void {
   const intentEvents = deps.repositories.intentEvents;
   if (!intentEvents) return;
   const now = deps.clock.now().toISOString();
   intentEvents.create({
     id: deps.ids.next("intent_event"), conversationId, eventType: "conversation_outcome", intent,
-    payload: { outcome }, idempotencyKey: idempotencyKey ?? null, createdAt: now
+    payload: { outcome, ...(replay ? { replay: { state: replay.state, candidate: replay.candidate, outcome: replay.outcome } } : {}) }, idempotencyKey: idempotencyKey ?? null, createdAt: now
   });
 }

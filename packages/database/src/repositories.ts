@@ -274,7 +274,7 @@ export function createRepositories(db: DatabaseSync): Repositories {
         return rows(db, `SELECT * FROM intent_events${where} ORDER BY created_at DESC, id`, ...parameters).map(toIntentEvent);
       },
       create: (event) => {
-        db.prepare("INSERT INTO intent_events (id, conversation_id, event_type, intent, payload_json, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        db.prepare("INSERT OR IGNORE INTO intent_events (id, conversation_id, event_type, intent, payload_json, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
           .run(event.id, event.conversationId, event.eventType, event.intent, stringify(event.payload), event.idempotencyKey, event.createdAt);
         return event;
       }

@@ -73,6 +73,21 @@ describe("ChatCompletionsClient", () => {
     } satisfies Partial<LlmProtocolError>);
   });
 
+  it("reports an authentication failure without exposing the provider response", async () => {
+    const client = new ChatCompletionsClient({
+      baseUrl: "https://provider.example/v1",
+      model: "provider-model",
+      apiKey: "secret-key",
+      timeoutMs: 10_000,
+      fetch: async () => new Response("invalid key: secret-key", { status: 401 })
+    });
+
+    await expect(client.complete(request())).rejects.toMatchObject({
+      code: "LLM_AUTH_FAILED",
+      retryable: false
+    } satisfies Partial<LlmProtocolError>);
+  });
+
   it("truncates a non-success provider body in its safe protocol error", async () => {
     const providerBody = "provider-detail-".repeat(100);
     const client = new ChatCompletionsClient({
@@ -86,7 +101,7 @@ describe("ChatCompletionsClient", () => {
     await expect(client.complete(request())).rejects.toSatisfy((error: unknown) => {
       expect(error).toBeInstanceOf(LlmProtocolError);
       const protocolError = error as LlmProtocolError;
-      expect(protocolError.code).toBe("LLM_INVALID_RESPONSE");
+      expect(protocolError.code).toBe("LLM_PROVIDER_UNAVAILABLE");
       expect(protocolError.message.length).toBeLessThan(300);
       expect(protocolError.message).not.toContain("secret-key");
       expect(protocolError.message).not.toContain(providerBody);
@@ -107,7 +122,7 @@ describe("ChatCompletionsClient", () => {
     });
 
     await expect(client.complete(request())).rejects.toMatchObject({
-      code: "LLM_INVALID_RESPONSE",
+      code: "LLM_RESPONSE_NO_CONTENT",
       retryable: false
     } satisfies Partial<LlmProtocolError>);
   });
@@ -124,7 +139,7 @@ describe("ChatCompletionsClient", () => {
     });
 
     await expect(client.complete(request())).rejects.toMatchObject({
-      code: "LLM_INVALID_RESPONSE",
+      code: "LLM_RESPONSE_NOT_JSON",
       retryable: false
     } satisfies Partial<LlmProtocolError>);
   });

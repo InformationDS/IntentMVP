@@ -8,6 +8,14 @@ export type LlmProtocolErrorCode =
   | "LLM_NOT_CONFIGURED"
   | "LLM_TIMEOUT"
   | "LLM_RATE_LIMITED"
+  | "LLM_NETWORK_ERROR"
+  | "LLM_AUTH_FAILED"
+  | "LLM_BILLING_REQUIRED"
+  | "LLM_ENDPOINT_OR_MODEL_NOT_FOUND"
+  | "LLM_REQUEST_REJECTED"
+  | "LLM_PROVIDER_UNAVAILABLE"
+  | "LLM_RESPONSE_NO_CONTENT"
+  | "LLM_RESPONSE_NOT_JSON"
   | "LLM_INVALID_RESPONSE";
 
 export class LlmProtocolError extends Error {
@@ -69,7 +77,7 @@ export class ChatCompletionsClient implements LlmClient {
       if (timeout.aborted || isAbortError(error)) {
         throw new LlmProtocolError("LLM_TIMEOUT", "The language model request timed out.", true);
       }
-      throw new LlmProtocolError("LLM_INVALID_RESPONSE", "The language model request failed.", true);
+      throw new LlmProtocolError("LLM_NETWORK_ERROR", "The language model request could not reach the provider.", true);
     }
 
     if (!response.ok) {
@@ -83,7 +91,7 @@ export class ChatCompletionsClient implements LlmClient {
       }
       const detail = bodyPreview.length > 0 ? ` Provider response: ${bodyPreview}` : "";
       throw new LlmProtocolError(
-        "LLM_INVALID_RESPONSE",
+        errorCodeForHttpStatus(response.status),
         `The language model returned HTTP ${response.status}.${detail}`,
         response.status >= 500
       );
@@ -103,7 +111,7 @@ export class ChatCompletionsClient implements LlmClient {
     const content = payload.choices?.[0]?.message?.content;
     if (typeof content !== "string" || content.trim().length === 0) {
       throw new LlmProtocolError(
-        "LLM_INVALID_RESPONSE",
+        "LLM_RESPONSE_NO_CONTENT",
         "The language model response did not contain completion content.",
         false
       );
@@ -114,7 +122,7 @@ export class ChatCompletionsClient implements LlmClient {
       if (!isJsonObject(parsed)) throw new SyntaxError("Expected a JSON object");
     } catch {
       throw new LlmProtocolError(
-        "LLM_INVALID_RESPONSE",
+        "LLM_RESPONSE_NOT_JSON",
         "The language model completion was not valid JSON.",
         false
       );
@@ -122,6 +130,14 @@ export class ChatCompletionsClient implements LlmClient {
 
     return { content };
   }
+}
+
+function errorCodeForHttpStatus(status: number): LlmProtocolErrorCode {
+  if (status === 401 || status === 403) return "LLM_AUTH_FAILED";
+  if (status === 402) return "LLM_BILLING_REQUIRED";
+  if (status === 404) return "LLM_ENDPOINT_OR_MODEL_NOT_FOUND";
+  if (status >= 500) return "LLM_PROVIDER_UNAVAILABLE";
+  return "LLM_REQUEST_REJECTED";
 }
 
 function isAbortError(error: unknown): boolean {

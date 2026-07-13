@@ -71,6 +71,35 @@ function splitList(value: string): string[] {
   return value.split(",").map((entry) => entry.trim()).filter(Boolean);
 }
 
+function connectionFailureMessage(errorCode: string | undefined): string {
+  switch (errorCode) {
+    case "LLM_AUTH_FAILED":
+      return "API Key 无效或没有调用权限。请检查后重新保存。";
+    case "LLM_BILLING_REQUIRED":
+      return "账户余额不足或尚未开通 API 服务。请在服务商控制台检查账户状态。";
+    case "LLM_ENDPOINT_OR_MODEL_NOT_FOUND":
+      return "Base URL 或模型名称不存在。请核对服务商文档后重新保存。";
+    case "LLM_RATE_LIMITED":
+      return "请求过于频繁。请稍后重试。";
+    case "LLM_TIMEOUT":
+      return "服务商响应超时。请稍后重试。";
+    case "LLM_NETWORK_ERROR":
+      return "无法连接到服务商。请检查 Base URL、网络和代理设置。";
+    case "LLM_PROVIDER_UNAVAILABLE":
+      return "服务商暂时不可用。请稍后重试。";
+    case "LLM_REQUEST_REJECTED":
+      return "服务商拒绝了请求。请检查模型名称和账户限制。";
+    case "LLM_RESPONSE_NO_CONTENT":
+      return "服务商没有返回可用内容。请更换模型后重试。";
+    case "LLM_RESPONSE_NOT_JSON":
+      return "服务商返回的内容不是 JSON。请更换支持 JSON 输出的模型后重试。";
+    case "LLM_INVALID_RESPONSE":
+      return "服务商返回的数据格式无效。请稍后重试。";
+    default:
+      return "原因未知，请稍后重试。";
+  }
+}
+
 export function ConfigurationPage({ api }: ConfigurationPageProps) {
   const [configuration, setConfiguration] = useState<ConfigurationView | undefined>();
   const [duration, setDuration] = useState("");
@@ -180,7 +209,7 @@ export function ConfigurationPage({ api }: ConfigurationPageProps) {
   async function testConnection() {
     try {
       const result = await api.testLlmConnection();
-      setConnectionMessage(result.ok ? `连接成功（${result.latencyMs} ms）` : `连接失败（${result.errorCode ?? "未知错误"}）`);
+      setConnectionMessage(result.ok ? `连接成功（${result.latencyMs} ms）` : `连接失败：${connectionFailureMessage(result.errorCode)}`);
     } catch {
       setConnectionMessage("连接测试失败，请稍后重试。");
     }

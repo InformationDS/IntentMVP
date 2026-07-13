@@ -111,6 +111,32 @@ describe("ConfigurationPage", () => {
     expect((await screen.findByRole("status")).textContent).toBe("连接成功（42 ms）");
   });
 
+  it("explains an authentication failure without rendering provider details", async () => {
+    const user = userEvent.setup();
+    const api = createApi({
+      testLlmConnection: vi.fn().mockResolvedValue({ ok: false, latencyMs: 14, errorCode: "LLM_AUTH_FAILED" })
+    });
+    render(<ConfigurationPage api={api} />);
+
+    await screen.findByText(/1234/);
+    await user.click(screen.getByRole("button", { name: "测试连接" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("连接失败：API Key 无效或没有调用权限。请检查后重新保存。");
+  });
+
+  it("explains when a provider completion is not JSON", async () => {
+    const user = userEvent.setup();
+    const api = createApi({
+      testLlmConnection: vi.fn().mockResolvedValue({ ok: false, latencyMs: 14, errorCode: "LLM_RESPONSE_NOT_JSON" })
+    });
+    render(<ConfigurationPage api={api} />);
+
+    await screen.findByText(/1234/);
+    await user.click(screen.getByRole("button", { name: "测试连接" }));
+
+    expect((await screen.findByRole("status")).textContent).toBe("连接失败：服务商返回的内容不是 JSON。请更换支持 JSON 输出的模型后重试。");
+  });
+
   it("renders loading, empty, and request failure states", async () => {
     const loadingApi = createApi({ getConfiguration: vi.fn(() => new Promise<never>(() => undefined)) });
     const { unmount } = render(<ConfigurationPage api={loadingApi} />);

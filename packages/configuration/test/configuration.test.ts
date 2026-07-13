@@ -12,6 +12,7 @@ import {
   FileSecretStore,
   InMemorySecretStore
 } from "../src/index.js";
+import { LlmProtocolError } from "@intent-mvp/llm";
 
 const createdDirectories: string[] = [];
 
@@ -158,6 +159,21 @@ describe("configuration service", () => {
     expect(service.getLlm()).toEqual(expect.objectContaining({ configured: false, keyLast4: "-key" }));
     await expect(service.testConnection()).resolves.toEqual({
       ok: false, latencyMs: 0, model: null, errorCode: "LLM_NOT_CONFIGURED"
+    });
+  });
+
+  it("returns a safe provider failure category from a connection test", async () => {
+    const service = createConfigurationService({
+      secretStore: new InMemorySecretStore("secret-api-key"),
+      llmClientFactory: () => ({
+        complete: async () => { throw new LlmProtocolError("LLM_AUTH_FAILED", "Provider rejected authentication.", false); }
+      }),
+      clock: { now: () => new Date("2026-07-13T00:00:00.000Z") }
+    });
+    service.updateLlm({ baseUrl: "https://llm.example/v1", model: "model-a" });
+
+    await expect(service.testConnection()).resolves.toEqual({
+      ok: false, latencyMs: 0, model: "model-a", errorCode: "LLM_AUTH_FAILED"
     });
   });
 });

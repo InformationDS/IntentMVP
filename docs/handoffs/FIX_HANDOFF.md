@@ -55,6 +55,12 @@ pnpm.cmd run verify:build
 - Reconfirm SCH-009 and CON-010 replay one completed lesson result with exactly one business write and audit entry.
 - Continue the Test Task's full P0/P1 API and browser regression process. The real-LLM evaluation remains externally blocked by missing local third-party configuration, as already recorded by Test; it was not changed by Fix.
 
+## Post-handoff runtime correction
+
+- Commit `4b324d530a2db8514fe3b02fc4251c17487503a7` adds the missing development Vite proxy from `/api` to `http://127.0.0.1:3000` and a Web regression test.
+- Evidence: the normal local API returned `200 {"ok":true,"version":"dev"}` on port 3000, and the Web entry point on port 5173 returned the configuration JSON through `/api/configuration` rather than the Vite HTML fallback.
+- Test Task should keep the phase at `READY_FOR_RETEST` and include the Web proxy regression in its normal browser retest.
+
 ## Open items and objections
 
 - No unresolved Fix defects.

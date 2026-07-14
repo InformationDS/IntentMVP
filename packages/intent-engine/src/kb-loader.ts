@@ -8,6 +8,26 @@ export interface IntentKnowledgeBase {
   sharedRules: string;
   timePolicy: string;
   intentDocument: string | null;
+  additionalDocuments?: string[];
+}
+
+export interface RoutingKnowledgeBase {
+  routingRules: string;
+  outputSchema: string;
+}
+
+const additionalDocumentPaths: Record<string, string[]> = {
+  record_training: ["references/body-parts.md", "references/exercise-library-contract.md"],
+  query_student_recent_status: ["references/body-parts.md", "references/exercise-library-contract.md"],
+  update_training_record: ["references/body-parts.md", "references/exercise-library-contract.md"]
+};
+
+export function loadRoutingKb(rootDir: string): RoutingKnowledgeBase {
+  const root = realpathSync(rootDir);
+  return {
+    routingRules: readKnowledgeBaseFile(root, "references/routing-rules.md"),
+    outputSchema: readKnowledgeBaseFile(root, "references/output-schema.md")
+  };
 }
 
 export function loadIntentKb(rootDir: string, intent: string): IntentKnowledgeBase {
@@ -22,7 +42,8 @@ export function loadIntentKb(rootDir: string, intent: string): IntentKnowledgeBa
     safetyPolicy: readKnowledgeBaseFile(root, "references/safety-policy.md"),
     sharedRules: readKnowledgeBaseFile(root, "references/shared-rules.md"),
     timePolicy: readKnowledgeBaseFile(root, "references/time-policy.md"),
-    intentDocument: readOptionalIntentDocument(root, intent)
+    intentDocument: readOptionalIntentDocument(root, intent),
+    additionalDocuments: (additionalDocumentPaths[intent] ?? []).map((path) => readKnowledgeBaseFile(root, path))
   };
 }
 

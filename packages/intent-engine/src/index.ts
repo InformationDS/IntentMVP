@@ -1,5 +1,5 @@
-export { loadIntentKb } from "./kb-loader.js";
-export type { IntentKnowledgeBase } from "./kb-loader.js";
+export { loadIntentKb, loadRoutingKb } from "./kb-loader.js";
+export type { IntentKnowledgeBase, RoutingKnowledgeBase } from "./kb-loader.js";
 export {
   normalizeIntentName,
   normalizeJsonObject,

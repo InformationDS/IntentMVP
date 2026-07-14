@@ -38,6 +38,8 @@
 ## Real LLM validation status
 
 - The user explicitly authorized a real evaluation run.
+- **Test Task requirement:** run the API, browser acceptance server, and `pnpm.cmd run eval:real-llm` from a system process with outbound network permission. Do **not** run real-LLM work in a restricted sandbox. In that environment Node `fetch` fails with `EACCES`, which the provider client safely maps to `LLM_NETWORK_ERROR`; it is not evidence of an invalid Base URL, model, API key, or provider outage.
+- After restarting the local API outside the restricted sandbox, the saved DeepSeek configuration (`https://api.deepseek.com`, `deepseek-v4-flash`) passed `/api/configuration/llm/test` with `ok: true` in 1,324 ms. No API key or provider response body was recorded.
 - The new evaluation process stalled on its first provider call beyond its configured 60-second timeout and did not write a new report. It was terminated to avoid leaving an uncontrolled provider request running.
 - The existing ignored artifact still belongs to the prior Test checkpoint and must not be used as Fix evidence.
 - The Test runner currently defines `repairUsed` as more than one LLM call. A correct two-stage request always has routing plus intent parsing, so that definition would report every successful two-stage request as a repair and force a 100% repair rate. This is a Test-owned metric issue and must be corrected before it can gate final verification.

@@ -2,67 +2,55 @@
 
 ## Fix checkpoint
 
-- Fix Task start commit: `cd220e2960cc74a5c4943bd89b2a240b9c9550ee`
-- Fix Task implementation end commit: `f00d260ac06057610adc2d8a3058191ceffec215`
+- Fix Task start checkpoint: `95cfd18ae6ea02be40c352ee9edfbf7859a5c045`
+- Production implementation commits:
+  - `3943111 fix: add staged llm interpretation`
+  - `5a20359 fix: restore active browser conversation`
 - Branch: `codex/rebuild-intent-mvp`
-- Status: ready for Test Task retest; this is not a final MVP verification.
+- Status: `READY_FOR_RETEST`; this handoff does not declare `VERIFIED`.
 
 ## Resolved production defects
 
-| Defect | Acceptance cases | Root cause | Changed files | Fix commit | Status |
-| --- | --- | --- | --- | --- | --- |
-| TST-001 | CON-002 | The public message route forwarded an unknown explicit conversation ID to an orchestrator that creates absent conversations. | `apps/api/src/app.ts` | `f2bc7f185b98a069bd730b70db441c9c3e89ee63` | fixed |
-| TST-002 | SCH-009, CON-010 | Completed requests persisted only a summary event, so a duplicate idempotency key could not replay its result and collided with the unique `intent_events.idempotency_key`. | `packages/conversation/src/orchestrator.ts`, `packages/database/src/repositories.ts` | `f00d260ac06057610adc2d8a3058191ceffec215` | fixed |
+| Defect | Changed paths | Fix | Status |
+| --- | --- | --- | --- |
+| TST-003 | `packages/intent-engine/src/interpreter.ts`, `packages/intent-engine/src/kb-loader.ts`, `packages/intent-engine/src/index.ts`, `apps/api/src/container.ts` | The interpreter now validates a first-stage routing object, loads the routed intent's trusted KB documents, then validates a second-stage `IntentCandidateSchema` response. Model supplied document paths are validated but never trusted for file access. | implementation complete; real-provider retest pending |
+| TST-004 | `apps/api/src/container.ts` | Both connection tests and business LLM calls now share `INTENT_MVP_LLM_TIMEOUT_MS`; invalid or absent values default to 60,000 ms and values are bounded to 5,000–120,000 ms. | implementation complete; real-provider retest pending |
+| TST-005 | `apps/web/src/api/adapters.ts` | The active conversation ID and clarification outcome are held in per-tab `sessionStorage`. On refresh, server pending actions remain authoritative, while a pending clarification is restored from the same browser session. | verified by browser acceptance |
 
-## Implementation details
+## Implementation notes
 
-- TST-001 now returns `404` with `TARGET_NOT_FOUND` before an unknown conversation can create a conversation, message, or intent event.
-- TST-002 stores the completed candidate, terminal state, and execution outcome in the existing intent event. A same-conversation retry with the same idempotency key returns that result before LLM interpretation or business execution. Legacy events without a replay payload use the existing domain idempotency guard; event insertion is idempotent so that fallback does not expose a SQLite uniqueness error.
+- The two-stage path is enabled by the application container. The interpreter retains its one-stage compatibility path when constructed without a routing KB loader; this preserves existing deterministic fake-LLM consumers without weakening the production container path.
+- Second-stage supplemental documents use a static intent-to-document mapping in `kb-loader.ts`. No model response can choose a local file path.
+- The connection test and runtime client capture the same timeout value when the container is created.
+- `sessionStorage` deliberately scopes restored conversation state to the current browser tab. It does not persist API keys or full provider responses.
 
 ## Evidence
 
-### Before changes
-
-Command:
-
-```powershell
-node_modules\.bin\vitest.cmd run tests\api\independent-api.test.ts
-```
-
-Result: failed 2 of 5 tests. CON-002 returned `200` instead of `404`; SCH-009 / CON-010 returned de-sensitized `ERR_SQLITE_ERROR` on the repeated message.
-
-### After changes
-
 | Command | Result |
 | --- | --- |
+| `pnpm.cmd run verify:build` | PASS (typecheck, unit, integration and production builds) |
 | `node_modules\.bin\vitest.cmd run tests\api\independent-api.test.ts` | PASS: 5/5 |
-| `pnpm.cmd --filter @intent-mvp/conversation test:unit` | PASS: 20/20 |
-| `pnpm.cmd --filter @intent-mvp/database test:integration` | PASS: 4/4 |
-| `pnpm.cmd run verify:build` | PASS: typecheck, all unit tests, integration tests, and production builds |
-| `git diff --check` | PASS |
+| `node_modules\.bin\vitest.cmd run tests\resilience\recovery-security.test.ts` | PASS: 3/3 |
+| `pnpm.cmd run test:e2e` | PASS: 9/9, including CON-006 and CON-007 refresh journeys |
+| isolated fake-LLM two-stage probe | PASS: routed `schedule_lesson`, two LLM calls, intent-specific document present in second prompt |
+| `git diff --check` | PASS before commits |
+
+## Real LLM validation status
+
+- The user explicitly authorized a real evaluation run.
+- The new evaluation process stalled on its first provider call beyond its configured 60-second timeout and did not write a new report. It was terminated to avoid leaving an uncontrolled provider request running.
+- The existing ignored artifact still belongs to the prior Test checkpoint and must not be used as Fix evidence.
+- The Test runner currently defines `repairUsed` as more than one LLM call. A correct two-stage request always has routing plus intent parsing, so that definition would report every successful two-stage request as a repair and force a 100% repair rate. This is a Test-owned metric issue and must be corrected before it can gate final verification.
 
 ## Retest requirements
 
-The original Test Task must rerun at least:
+Test Task must rerun from this checkpoint:
 
 ```powershell
-node_modules\.bin\vitest.cmd run tests\api\independent-api.test.ts
-pnpm.cmd run test:e2e
 pnpm.cmd run verify:build
+node_modules\.bin\vitest.cmd run tests\api\independent-api.test.ts
+node_modules\.bin\vitest.cmd run tests\resilience\recovery-security.test.ts
+pnpm.cmd run test:e2e
 ```
 
-- Reconfirm CON-002 has no implicit conversation write.
-- Reconfirm SCH-009 and CON-010 replay one completed lesson result with exactly one business write and audit entry.
-- Continue the Test Task's full P0/P1 API and browser regression process. The real-LLM evaluation remains externally blocked by missing local third-party configuration, as already recorded by Test; it was not changed by Fix.
-
-## Post-handoff runtime correction
-
-- Commit `4b324d530a2db8514fe3b02fc4251c17487503a7` adds the missing development Vite proxy from `/api` to `http://127.0.0.1:3000` and a Web regression test.
-- Evidence: the normal local API returned `200 {"ok":true,"version":"dev"}` on port 3000, and the Web entry point on port 5173 returned the configuration JSON through `/api/configuration` rather than the Vite HTML fallback.
-- Test Task should keep the phase at `READY_FOR_RETEST` and include the Web proxy regression in its normal browser retest.
-
-## Open items and objections
-
-- No unresolved Fix defects.
-- No objection to the Test cases or approved contracts.
-- No Test, Playwright, contract, intent-kb, or real-LLM asset was modified by this Fix Task.
+For real LLM acceptance, Test Task must first correct the repair metric so it counts only an additional repair call after the required routing and intent calls. Then run `pnpm.cmd run eval:real-llm` in its approved provider environment and record only the new de-sensitized report. The runner must terminate each provider call at its configured timeout before `VERIFIED` can be considered.

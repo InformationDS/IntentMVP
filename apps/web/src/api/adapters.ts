@@ -15,6 +15,39 @@ const ConnectionSchema = Type.Object({ ok: Type.Boolean(), latencyMs: Type.Numbe
 const ActivitySchema = Type.Array(Type.Object({ id: Type.String(), description: Type.String(), intent: Type.Union([Type.String(), Type.Null()]), outcome: Type.Union([Type.Literal("completed"), Type.Literal("awaiting_confirmation"), Type.Literal("rejected"), Type.Literal("failed")]), createdAt: Type.String() }));
 const AuditSchema = Type.Object({ id: Type.String(), before: Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()]), after: Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()]) });
 const CancelSchema = Type.Object({ code: Type.Literal("CANCELLED") });
+const assistantConversationStorageKey = "intent-mvp.assistant.conversation";
+
+interface StoredAssistantConversation {
+  conversationId: string;
+  clarification?: AssistantOutcome;
+}
+
+function readStoredConversation(): StoredAssistantConversation | undefined {
+  try {
+    const raw = window.sessionStorage.getItem(assistantConversationStorageKey);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { conversationId?: unknown; clarification?: unknown };
+    if (typeof parsed.conversationId !== "string") return undefined;
+    const clarification = parsed.clarification;
+    if (
+      typeof clarification === "object" && clarification !== null &&
+      "kind" in clarification && clarification.kind === "clarification" &&
+      "message" in clarification && typeof clarification.message === "string"
+    ) return { conversationId: parsed.conversationId, clarification: clarification as AssistantOutcome };
+    return { conversationId: parsed.conversationId };
+  } catch {
+    return undefined;
+  }
+}
+
+function storeConversation(conversationId: string, outcome?: AssistantOutcome): void {
+  try {
+    const clarification = outcome?.kind === "clarification" ? outcome : undefined;
+    window.sessionStorage.setItem(assistantConversationStorageKey, JSON.stringify({ conversationId, ...(clarification ? { clarification } : {}) }));
+  } catch {
+    // Browser storage can be disabled; the current page still keeps the in-memory ID.
+  }
+}
 
 function resourceLink(resource: { type: string; id: string } | undefined) {
   if (!resource) return undefined;
@@ -44,25 +77,33 @@ function toAssistant(result: { candidate?: { clarification_question: string | nu
 export class BrowserAssistantApi implements AssistantPageApi {
   private conversationId: string | undefined;
   async loadConversation(): Promise<AssistantConversation> {
+    const stored = readStoredConversation();
+    this.conversationId ??= stored?.conversationId;
     if (!this.conversationId) {
-      const created = await apiClient.post("/conversations", {}, Type.Object({ id: Type.String() })); this.conversationId = created.id;
+      const created = await apiClient.post("/conversations", {}, Type.Object({ id: Type.String() })); this.conversationId = created.id; storeConversation(created.id);
     }
     const conversation = await apiClient.get(`/conversations/${encodeURIComponent(this.conversationId)}`, ConversationSchema);
     const result = toAssistant(conversation);
-    return { messages: result.messages ?? [], ...(result.pendingAction ? { pendingAction: result.pendingAction } : {}), ...(result.outcome ? { outcome: result.outcome } : {}) };
+    const clarification = conversation.state === "awaiting_clarification" ? stored?.clarification : undefined;
+    const outcome = result.outcome ?? clarification;
+    return { messages: result.messages ?? [], ...(result.pendingAction ? { pendingAction: result.pendingAction } : {}), ...(outcome ? { outcome } : {}) };
   }
   async sendMessage(text: string) {
     if (!this.conversationId) await this.loadConversation();
     const result = await apiClient.post(`/conversations/${encodeURIComponent(this.conversationId!)}/messages`, { text }, HandleMessageSchema);
     this.conversationId = result.conversationId;
     const restored = await apiClient.get(`/conversations/${encodeURIComponent(this.conversationId)}`, ConversationSchema);
-    return toAssistant({ ...result, messages: restored.messages });
+    const output = toAssistant({ ...result, messages: restored.messages });
+    storeConversation(result.conversationId, output.outcome);
+    return output;
   }
   async confirmPendingAction(actionId: string, confirmed: boolean) {
     if (!confirmed) { await apiClient.post(`/pending-actions/${encodeURIComponent(actionId)}/cancel`, {}, CancelSchema); return this.loadConversation(); }
     const result = await apiClient.post(`/pending-actions/${encodeURIComponent(actionId)}/confirm`, {}, ConfirmSchema);
     const restored = this.conversationId ? await apiClient.get(`/conversations/${encodeURIComponent(this.conversationId)}`, ConversationSchema) : undefined;
-    return toAssistant({ ...result, ...(restored ? { messages: restored.messages } : {}) });
+    const output = toAssistant({ ...result, ...(restored ? { messages: restored.messages } : {}) });
+    if (this.conversationId) storeConversation(this.conversationId, output.outcome);
+    return output;
   }
 }
 

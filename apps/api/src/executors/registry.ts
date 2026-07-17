@@ -53,6 +53,30 @@ function clarify(candidate: IntentCandidate, question: string): IntentCandidate 
   return { ...candidate, missing_fields: candidate.missing_fields.length ? candidate.missing_fields : ["target"], needs_clarification: true, clarification_question: question, needs_confirmation: false, confirmation_question: null, next_action: "ask_clarification" } as IntentCandidate;
 }
 
+function reconcileResolvedLessonClarification(candidate: IntentCandidate, slots: Record<string, unknown>): IntentCandidate {
+  const missingFields = candidate.missing_fields.filter((field) => field !== "target_lesson_selector" && !field.startsWith("target_lesson_selector."));
+  if (missingFields.length > 0) {
+    return {
+      ...candidate,
+      slots,
+      missing_fields: missingFields,
+      needs_clarification: true,
+      clarification_question: candidate.clarification_question ?? "请补充缺失信息。",
+      needs_confirmation: false,
+      confirmation_question: null,
+      next_action: "ask_clarification"
+    } as IntentCandidate;
+  }
+  return {
+    ...candidate,
+    slots,
+    missing_fields: [],
+    needs_clarification: false,
+    clarification_question: null,
+    next_action: candidate.needs_confirmation ? candidate.next_action : "resolve_target_lesson"
+  } as IntentCandidate;
+}
+
 function enrichTarget(container: Container, candidate: IntentCandidate, type: "lesson" | "training_record"): IntentCandidate {
   const slots = { ...candidate.slots };
   const directId = text(slots, type === "lesson" ? "target_lesson_id" : "target_training_record_id", "target_id", "targetId");
@@ -63,7 +87,10 @@ function enrichTarget(container: Container, candidate: IntentCandidate, type: "l
     : container.repositories.trainingRecords.listByStudent(owner.id);
   if (matches.length !== 1) return clarify(candidate, matches.length === 0 ? "未找到唯一目标，请补充课程或训练记录日期。" : "找到多条记录，请补充日期或在列表中选择目标。");
   const target = matches[0]!;
-  return { ...candidate, slots: { ...slots, targetType: type, targetId: target.id, targetVersion: target.version } } as IntentCandidate;
+  const resolvedSlots = { ...slots, targetType: type, targetId: target.id, targetVersion: target.version };
+  return type === "lesson"
+    ? reconcileResolvedLessonClarification(candidate, resolvedSlots)
+    : { ...candidate, slots: resolvedSlots } as IntentCandidate;
 }
 
 export function prepareApplicationCandidate(container: Container, candidate: IntentCandidate): IntentCandidate {

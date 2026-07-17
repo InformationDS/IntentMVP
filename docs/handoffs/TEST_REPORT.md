@@ -12,7 +12,7 @@
 | `pnpm.cmd run verify:build` | PASS: typecheck, unit, integration, and build |
 | `node_modules\.bin\vitest.cmd run tests\api\independent-api.test.ts` | PASS: 5/5 |
 | `node_modules\.bin\vitest.cmd run tests\resilience\recovery-security.test.ts` | PASS: 3/3 |
-| `pnpm.cmd run test:e2e` | BLOCKED before tests: an existing process owns `127.0.0.1:3000`; Playwright is configured with `reuseExistingServer: false`. No browser assertion ran. |
+| `pnpm.cmd run test:e2e` | BLOCKED before tests: after the port-3000 service was released, an existing process still owned `127.0.0.1:5173`; Playwright is configured with `reuseExistingServer: false`. No browser assertion ran. |
 
 The focused suite confirms that only a structurally safe candidate inherits the source single-day semantic. Missing/range dates, a missing new clock, a non-reschedule operation, and a multiple-lesson target remain clarifications with no new lesson or audit write.
 
@@ -30,4 +30,4 @@ Summary: schema validity 100%; intent accuracy 100%; decision accuracy 66.7%; re
 
 ## Next Test action
 
-Keep Test ownership. Do not modify production based on the single clarification run. Collect further de-sensitized candidate-structure evidence only if a new model/prompt-contract investigation is authorized, and rerun E2E after the owner of the existing port-3000 development service makes the port available. No Fix handoff is open from this checkpoint.
+Keep Test ownership. Do not modify production based on the single clarification run. Collect further de-sensitized candidate-structure evidence only if a new model/prompt-contract investigation is authorized, and rerun E2E after the owner of the existing port-5173 development service makes the port available. No Fix handoff is open from this checkpoint.

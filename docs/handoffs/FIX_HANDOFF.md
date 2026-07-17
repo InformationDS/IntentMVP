@@ -74,3 +74,11 @@ For real LLM acceptance, Test Task must first correct the repair metric so it co
 - The fallback does not parse the user message, select a course, or write data. Date ranges, missing source dates, missing new times, and non-reschedule operations remain clarifications. The existing executor still makes the final unique-target decision, so multiple lessons on the inherited day remain zero-write clarifications.
 - Validation: focused interpreter plus execution-adapter regression PASS 19/19; integration PASS 10/10; `pnpm.cmd run verify:build` PASS; `git diff --check` PASS.
 - Test Task must rerun the deterministic suite, then run three de-sensitized `real-upl-001` trials from a system process with outbound network permission. No real-provider request was made by Fix.
+
+## Unique lesson resolution clarification reconciliation
+
+- Production commit: `6a11ad4 fix: reconcile clarification after unique lesson resolution`.
+- When `enrichTarget` uniquely resolves a lesson, it now removes only `target_lesson_selector` and `target_lesson_selector.*` entries from `missing_fields`. It then recomputes clarification from the remaining entries.
+- If no entries remain, it clears the clarification question and state, records the resolved target ID/version, and allows `prepareLessonUpdateCandidate` to derive the new course time. If any other missing entry remains, clarification stays active. No-match and multi-match paths are unchanged and still require clarification.
+- Validation: Test's red command now PASS 11/11; `pnpm.cmd run test:integration` PASS 10/10; `pnpm.cmd run verify:build` PASS; `git diff --check` PASS.
+- Test owns final verification. No test asset or real-LLM configuration was modified by Fix, and no real-provider call was made.

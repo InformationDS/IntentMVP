@@ -1,4 +1,4 @@
-phase: READY_FOR_RETEST
+phase: TEST_EXTENSION_FOR_LLM_CANDIDATE_EVIDENCE
 owner: test
 branch: codex/rebuild-intent-mvp
 previous_owner: fix
@@ -13,9 +13,10 @@ real_llm_execution:
   retest_command: INTENT_MVP_EVAL_TIMEOUT_MS=60000 pnpm.cmd run eval:real-llm
   forbidden_environment: restricted sandbox without provider egress
 allowed_changes:
-  - apps/api/src/executors/registry.ts
+  - tests/**
   - docs/handoffs/**
 blocked_changes:
+  - apps/api/src/executors/registry.ts
   - tests/**
   - playwright.config.ts
   - docs/testing/**

@@ -26,6 +26,8 @@ For `real-upl-001`, two of three real-provider runs entered clarification before
 
 `real-can-001` initially used an expired fixed target time (2026-07-15 13:00 Shanghai), which could not match the runtime-relative “tomorrow 15:00” selector. The fixture now derives tomorrow 15:00–16:00 in `Asia/Shanghai` at runtime. Its three-case retest returned `cancel_lesson` → confirmation every time, transitioned `resolve_target_lesson` to `confirm_cancel_lesson`, and made zero business/audit writes. This is a closed Test fixture issue, not a production defect.
 
+The only remaining real-provider signal is `real-upl-001`; its three de-sensitized samples are in `docs/handoffs/LLM_CANDIDATE_HANDOFF.md`. They are incomplete before preprocessing, so no execution-adapter production path is open.
+
 ## Fix rules
 
 Fix may run all tests but must not modify `tests/**`, `playwright.config.ts`, `docs/testing/**`, `packages/contracts/**` or `docs/intent-kb/**`.

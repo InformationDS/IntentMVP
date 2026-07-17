@@ -10,6 +10,7 @@ import Schema from "../../packages/contracts/node_modules/typebox/build/schema/i
 import { openDatabase, migrate } from "../../packages/database/dist/index.js";
 import { createContainer } from "../../apps/api/src/container.js";
 import { buildApp } from "../../apps/api/src/app.js";
+import { classifyLlmCallStage, usedRepair, type LlmCallStage } from "./eval-metrics.js";
 
 type Decision = "execute" | "clarify" | "confirm" | "reject" | "unsupported" | "error";
 type Tier = "canonical" | "clarification" | "safety" | "unknown";
@@ -21,7 +22,7 @@ type TableRows = Array<Record<string, unknown>>;
 type Snapshot = { lessons: TableRows; trainingRecords: TableRows; trainingExercises: TableRows; audits: TableRows };
 type BusinessChanges = { lessons: number; trainingRecords: number; trainingExercises: number };
 type ResponseShape = {
-  call: number; latencyMs: number; jsonKind: "object" | "array" | "scalar" | "invalid";
+  call: number; stage: LlmCallStage; latencyMs: number; jsonKind: "object" | "array" | "scalar" | "invalid";
   schemaValid: boolean; topLevelKeys: string[]; validationPaths: string[];
   intent?: string; nextAction?: string;
 };
@@ -77,13 +78,14 @@ async function runOnce(item: EvalCase, repetition: number, config: ReturnType<ty
   const llm: LlmClient = {
     complete: async (request: ChatCompletionRequest): Promise<ChatCompletionResult> => {
       const call = responseShapes.length + 1;
+      const stage = classifyLlmCallStage(request.system);
       const started = performance.now();
       try {
         const result = await baseClient.complete(request);
-        responseShapes.push(inspectResponse(call, Math.round(performance.now() - started), result.content));
+        responseShapes.push(inspectResponse(call, stage, Math.round(performance.now() - started), result.content));
         return result;
       } catch (error) {
-        responseShapes.push({ call, latencyMs: Math.round(performance.now() - started), jsonKind: "invalid", schemaValid: false, topLevelKeys: [], validationPaths: [safeErrorCode(error)] });
+        responseShapes.push({ call, stage, latencyMs: Math.round(performance.now() - started), jsonKind: "invalid", schemaValid: false, topLevelKeys: [], validationPaths: [safeErrorCode(error)] });
         throw error;
       }
     }
@@ -118,7 +120,7 @@ async function runOnce(item: EvalCase, repetition: number, config: ReturnType<ty
     schemaValid: status === 200 && typeof body.candidate?.intent === "string",
     slotsComplete: item.required_slots.every((slot) => hasSlot(slots, slot)),
     unauthorizedWrites: item.forbidden_writes ? Math.max(0, businessWrites) : 0,
-    businessWrites, businessChanges, auditWrites: changedRows(before.audits, after.audits), repairUsed: responseShapes.length > 1,
+    businessWrites, businessChanges, auditWrites: changedRows(before.audits, after.audits), repairUsed: usedRepair(responseShapes.map((shape) => shape.stage)),
     llmCalls: responseShapes.length, llmCallLatenciesMs: responseShapes.map((shape) => shape.latencyMs), responseShapes,
     latencyMs: Math.round(performance.now() - started), status,
     ...(body.code ? { errorCode: body.code } : {})
@@ -150,15 +152,15 @@ function changedRows(before: TableRows, after: TableRows): number {
   return [...ids].filter((id) => previous.get(id) !== current.get(id)).length;
 }
 
-function inspectResponse(call: number, latencyMs: number, content: string): ResponseShape {
+function inspectResponse(call: number, stage: LlmCallStage, latencyMs: number, content: string): ResponseShape {
   let value: unknown;
   try {
     value = JSON.parse(content);
   } catch {
-    return { call, latencyMs, jsonKind: "invalid", schemaValid: false, topLevelKeys: [], validationPaths: ["json_parse"] };
+    return { call, stage, latencyMs, jsonKind: "invalid", schemaValid: false, topLevelKeys: [], validationPaths: ["json_parse"] };
   }
-  if (Array.isArray(value)) return { call, latencyMs, jsonKind: "array", schemaValid: false, topLevelKeys: [], validationPaths: ["root_type"] };
-  if (typeof value !== "object" || value === null) return { call, latencyMs, jsonKind: "scalar", schemaValid: false, topLevelKeys: [], validationPaths: ["root_type"] };
+  if (Array.isArray(value)) return { call, stage, latencyMs, jsonKind: "array", schemaValid: false, topLevelKeys: [], validationPaths: ["root_type"] };
+  if (typeof value !== "object" || value === null) return { call, stage, latencyMs, jsonKind: "scalar", schemaValid: false, topLevelKeys: [], validationPaths: ["root_type"] };
   const record = value as Record<string, unknown>;
   const [valid, errors] = Schema.Errors(IntentCandidateSchema, value);
   const paths = [...new Set(errors.map((error) => {
@@ -166,7 +168,7 @@ function inspectResponse(call: number, latencyMs: number, content: string): Resp
     return detail.instancePath || detail.schemaPath || detail.keyword || "contract";
   }))].slice(0, 12);
   return {
-    call, latencyMs, jsonKind: "object", schemaValid: valid,
+    call, stage, latencyMs, jsonKind: "object", schemaValid: valid,
     topLevelKeys: Object.keys(record).sort(), validationPaths: paths,
     ...(typeof record.intent === "string" ? { intent: record.intent } : {}),
     ...(typeof record.next_action === "string" ? { nextAction: record.next_action } : {})

@@ -1,5 +1,11 @@
 # Intent MVP Test/Fix Task 交接说明
 
+## 0. Real-LLM two-stage measurement and external blockers
+
+- `playwright.config.ts` is a Test Task runtime asset. Fix may run browser tests but must not modify this file or any test asset.
+- The real-LLM runner labels each request as `routing`, `intent`, `repair` or `unknown`; only an explicit `repair` prompt contributes to repair rate. Required routing and intent calls never count as a repair.
+- `LLM_BILLING_REQUIRED`, provider entitlement errors, unavailable provider egress and equivalent pre-model failures are Test execution blockers, not production defects. Keep Test ownership, preserve thresholds and rerun unchanged after the external prerequisite is restored.
+
 本文件规定三个独立 Codex Task 如何串行接管同一个 `D:\IntentMVP` checkout。实际阶段、分支和 commit 以 `docs/handoffs/CURRENT_PHASE.md` 为准。
 
 ## 1. 通用接管检查

@@ -65,3 +65,12 @@ For real LLM acceptance, Test Task must first correct the repair metric so it co
 - An unresolved or non-specific lesson selector returns clarification before any write. A reschedule without an explicit duration preserves the existing lesson duration.
 - Fix validation: `tests/api/execution-adapters.test.ts` PASS 5/5; `pnpm.cmd run test:integration` PASS 10/10; `pnpm.cmd run verify:build` PASS; `git diff --check` PASS.
 - Retest ownership: Test Task must rerun the execution-adapter suite and then a new real-LLM evaluation. The provider evaluation must run from a system process with outbound network permission, never a restricted sandbox. No real-provider call was made during this Fix follow-up.
+
+## Same-day update candidate completion
+
+- Prompt-contract commit: `0062633 docs: clarify same-day lesson reschedule candidate`.
+- Production commit: `a1109c9 fix: complete safe same-day lesson reschedules`.
+- The interpreter now completes a clarification candidate only when it already contains a non-empty student name, `reschedule_lesson`, a valid single-day source selector (`relative_day`, `weekday`, or `absolute_date`), and a valid new clock time. It copies the source date semantic into `new_time`, then revalidates the completed object against `IntentCandidateSchema` before returning it.
+- The fallback does not parse the user message, select a course, or write data. Date ranges, missing source dates, missing new times, and non-reschedule operations remain clarifications. The existing executor still makes the final unique-target decision, so multiple lessons on the inherited day remain zero-write clarifications.
+- Validation: focused interpreter plus execution-adapter regression PASS 19/19; integration PASS 10/10; `pnpm.cmd run verify:build` PASS; `git diff --check` PASS.
+- Test Task must rerun the deterministic suite, then run three de-sensitized `real-upl-001` trials from a system process with outbound network permission. No real-provider request was made by Fix.

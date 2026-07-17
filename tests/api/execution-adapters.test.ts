@@ -16,7 +16,7 @@ describe("intent-kb standard slots execution adapters", () => {
     const r = await message(h, "adapter-schedule");
     expect(r.json()).toMatchObject({ outcome: { kind: "completed", resource: { type: "lesson" } } });
     expect(h.container.repositories.lessons.listByStudent("stu_1")).toMatchObject([{ startAt: "2026-07-15T07:00:00.000Z", endAt: "2026-07-15T08:00:00.000Z" }]);
-    expect(h.container.repositories.audits.list()).toHaveLength(1);
+    expect(h.container.repositories.auditLogs.list()).toHaveLength(1);
   });
 
   it("adapts record_training standard exercise and training_time slots", async () => {
@@ -24,7 +24,8 @@ describe("intent-kb standard slots execution adapters", () => {
     h.container.repositories.exerciseLibrary.create({ id: "squat", name: "深蹲", aliases: [], bodyParts: ["leg"], active: true, createdAt: "2026-07-14T00:00:00.000Z", updatedAt: "2026-07-14T00:00:00.000Z" });
     const r = await message(h, "adapter-record");
     expect(r.json()).toMatchObject({ outcome: { kind: "completed", resource: { type: "training_record" } } });
-    expect(h.container.repositories.trainingRecords.list()).toHaveLength(1); expect(h.container.repositories.trainingExercises.list()).toHaveLength(1); expect(h.container.repositories.audits.list()).toHaveLength(1);
+    const record = h.container.repositories.trainingRecords.list()[0]!;
+    expect(h.container.repositories.trainingRecords.list()).toHaveLength(1); expect(h.container.repositories.trainingExercises.listByTrainingRecord(record.id)).toHaveLength(1); expect(h.container.repositories.auditLogs.list()).toHaveLength(1);
   });
 
   it("updates the uniquely selected lesson from intent-kb selector and new_time", async () => {
@@ -32,7 +33,7 @@ describe("intent-kb standard slots execution adapters", () => {
     h.container.course.scheduleLesson({ studentId: "stu_1", startAt: "2026-07-15T07:00:00.000Z", endAt: "2026-07-15T08:00:00.000Z", idempotencyKey: "seed-unique" });
     const r = await message(h, "adapter-update-unique");
     expect(r.json()).toMatchObject({ outcome: { kind: "completed", resource: { type: "lesson" } } });
-    expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T08:00:00.000Z", endAt: "2026-07-15T09:00:00.000Z" }); expect(h.container.repositories.audits.list()).toHaveLength(2);
+    expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T08:00:00.000Z", endAt: "2026-07-15T09:00:00.000Z" }); expect(h.container.repositories.auditLogs.list()).toHaveLength(2);
   });
 
   it("clarifies a multiple-lesson selector without business writes", async () => {

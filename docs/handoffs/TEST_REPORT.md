@@ -2,18 +2,18 @@
 
 ## Verdict
 
-**READY_FOR_FIX.** Deterministic Fake-LLM API tests prove that production execution does not adapt intent-kb standard slots into executable commands. No real LLM, API key, prompt or provider response was read.
+**READY_FOR_FIX.** The deterministic execution-adapter regression passes against the current Fix working tree. The production change is still uncommitted, so Fix retains ownership until it records its implementation checkpoint. No real LLM, API key, prompt or provider response was read.
 
 ## Evidence
 
-`node_modules\\.bin\\vitest.cmd run tests\\api\\execution-adapters.test.ts` at production implementation `5a20359`: **4 failed, 1 passed**.
+`node_modules\\.bin\\vitest.cmd run tests\\api\\execution-adapters.test.ts` against the current Fix working tree: **5 passed**.
 
 | Test | Actual failure | Fix scope |
 | --- | --- | --- |
-| `schedule_lesson` semantic date/time | outcome `failed`; no `start_at` derived | `apps/api/src/executors/registry.ts` |
-| `record_training` training_time/raw_name/weight/sets/reps | outcome `failed`; no training or audit write | `apps/api/src/executors/registry.ts` |
-| unique `update_lesson` selector/new_time | reports completion but lesson times stay unchanged | `apps/api/src/executors/registry.ts` |
-| unparseable `new_time` | reports completion with no change | `apps/api/src/executors/registry.ts` |
+| `schedule_lesson` semantic date/time | PASS: derives Asia/Shanghai authoritative times and writes lesson/audit once | `apps/api/src/executors/registry.ts` |
+| `record_training` training_time/raw_name/weight/sets/reps | PASS: writes training record, exercise and audit once | `apps/api/src/executors/registry.ts` |
+| unique `update_lesson` selector/new_time | PASS: changes the selected lesson time and writes audit | `apps/api/src/executors/registry.ts` |
+| unparseable `new_time` | PASS: does not report a no-change update as completed | `apps/api/src/executors/registry.ts` |
 | multiple `update_lesson` targets | PASS: clarification and no business write | regression guard only |
 
 Schedule acceptance requires Asia/Shanghai authoritative derivation: `2026-07-15` 15:00 becomes `2026-07-15T07:00:00.000Z`, with a one-hour end at `2026-07-15T08:00:00.000Z` and one lesson/audit write. The unique update seed is 07:00Z–08:00Z and its 16:00 Shanghai result is 08:00Z–09:00Z. Multi-target coverage seeds two lessons for the same student and Shanghai date without an exact selector time.

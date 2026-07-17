@@ -56,3 +56,12 @@ pnpm.cmd run test:e2e
 ```
 
 For real LLM acceptance, Test Task must first correct the repair metric so it counts only an additional repair call after the required routing and intent calls. Then run `pnpm.cmd run eval:real-llm` in its approved provider environment and record only the new de-sensitized report. The runner must terminate each provider call at its configured timeout before `VERIFIED` can be considered.
+
+## Execution-adapter follow-up
+
+- Production commit: `55ee382 fix: adapt intent-kb execution slots`.
+- Default business timezone is now Beijing time (`Asia/Shanghai`) when converting trusted semantic time slots into authoritative UTC values.
+- `schedule_lesson` accepts the canonical `slots.time` form; `record_training` maps canonical `training_time` and exercise `raw_name` fields; `update_lesson` resolves trusted lesson selectors and derives `new_start_at` from canonical `new_time`. Existing flattened input fields remain supported.
+- An unresolved or non-specific lesson selector returns clarification before any write. A reschedule without an explicit duration preserves the existing lesson duration.
+- Fix validation: `tests/api/execution-adapters.test.ts` PASS 5/5; `pnpm.cmd run test:integration` PASS 10/10; `pnpm.cmd run verify:build` PASS; `git diff --check` PASS.
+- Retest ownership: Test Task must rerun the execution-adapter suite and then a new real-LLM evaluation. The provider evaluation must run from a system process with outbound network permission, never a restricted sandbox. No real-provider call was made during this Fix follow-up.

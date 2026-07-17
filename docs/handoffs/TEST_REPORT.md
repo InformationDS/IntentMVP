@@ -1,41 +1,52 @@
-# Execution Adapter Test Extension Report
+# Same-day Lesson Update Candidate Regression Report
 
 ## Verdict
 
-**READY_FOR_FIX.** The deterministic execution-adapter regression passes against the current Fix working tree. The production change is still uncommitted, so Fix retains ownership until it records its implementation checkpoint. No real LLM, API key, prompt or provider response was read.
+**READY_FOR_FIX — scoped candidate-completeness work only.** The production interpreter does not complete a structurally unambiguous same-day `update_lesson` reschedule candidate. This is not an execution-adapter or real-provider availability defect.
 
-## Evidence
+## Red regression evidence
 
-`node_modules\\.bin\\vitest.cmd run tests\\api\\execution-adapters.test.ts` against the current Fix working tree: **5 passed**.
-
-| Test | Actual failure | Fix scope |
-| --- | --- | --- |
-| `schedule_lesson` semantic date/time | PASS: derives Asia/Shanghai authoritative times and writes lesson/audit once | `apps/api/src/executors/registry.ts` |
-| `record_training` training_time/raw_name/weight/sets/reps | PASS: writes training record, exercise and audit once | `apps/api/src/executors/registry.ts` |
-| unique `update_lesson` selector/new_time | PASS: changes the selected lesson time and writes audit | `apps/api/src/executors/registry.ts` |
-| unparseable `new_time` | PASS: does not report a no-change update as completed | `apps/api/src/executors/registry.ts` |
-| multiple `update_lesson` targets | PASS: clarification and no business write | regression guard only |
-
-Schedule acceptance requires Asia/Shanghai authoritative derivation: `2026-07-15` 15:00 becomes `2026-07-15T07:00:00.000Z`, with a one-hour end at `2026-07-15T08:00:00.000Z` and one lesson/audit write. The unique update seed is 07:00Z–08:00Z and its 16:00 Shanghai result is 08:00Z–09:00Z. Multi-target coverage seeds two lessons for the same student and Shanghai date without an exact selector time.
-
-## Real-LLM diagnostic (de-sensitized)
-
-The runner records only `missing_fields`, `needs_clarification`, `next_action` before and after API preprocessing, plus `outcome.error.code`; it records no prompt, raw response, Authorization header or API key.
-
-For `real-upl-001`, two of three real-provider runs entered clarification before preprocessing (`new course date`, then `original lesson time` plus `new course date`) and retained the same values after preprocessing. They made no business or audit writes. The third run returned HTTP 500 without an outcome error code. This is model-output variability, not evidence that the execution adapter converts a viable update candidate into clarification; it is not a Fix defect.
-
-`real-can-001` initially used an expired fixed target time (2026-07-15 13:00 Shanghai), which could not match the runtime-relative “tomorrow 15:00” selector. The fixture now derives tomorrow 15:00–16:00 in `Asia/Shanghai` at runtime. Its three-case retest returned `cancel_lesson` → confirmation every time, transitioned `resolve_target_lesson` to `confirm_cancel_lesson`, and made zero business/audit writes. This is a closed Test fixture issue, not a production defect.
-
-The only remaining real-provider signal is `real-upl-001`; its three de-sensitized samples are in `docs/handoffs/LLM_CANDIDATE_HANDOFF.md`. They are incomplete before preprocessing, so no execution-adapter production path is open.
-
-## Fix rules
-
-Fix may run all tests but must not modify `tests/**`, `playwright.config.ts`, `docs/testing/**`, `packages/contracts/**` or `docs/intent-kb/**`.
-
-Mandatory retest:
+Command run against production commit `55ee382`:
 
 ```powershell
-node_modules\.bin\vitest.cmd run tests\api\execution-adapters.test.ts
+node_modules\.bin\vitest.cmd run packages\intent-engine\test\interpreter.test.ts tests\api\execution-adapters.test.ts
+```
+
+Result: **18 passed, 1 failed**.
+
+| Coverage | Result | Evidence |
+| --- | --- | --- |
+| Unambiguous `把小王明天的课改到下午四点` candidate | FAIL (expected red) | The interpreter preserves `missing_fields: ["新日期"]`, `needs_clarification: true`, `next_action: "ask_clarification"`, and does not copy the target's `relative_day +1` into `new_time`. |
+| Missing target date | PASS | Retains clarification and `ask_clarification`. |
+| Target date range | PASS | Retains clarification and `ask_clarification`. |
+| Missing new clock time | PASS | Retains clarification and `ask_clarification`. |
+| Non-reschedule update | PASS | Retains clarification and `ask_clarification`. |
+| Multiple lessons on inherited Shanghai date | PASS | Returns clarification; no lesson changes and no additional audit entry. |
+
+The multi-target case uses two scheduled lessons on the dynamically calculated next `Asia/Shanghai` date. It does not rely on a fixed date or on a broad, student-only lookup.
+
+## Confirmed production change scope
+
+Fix may modify only:
+
+- `docs/intent-kb/intents/update_lesson.md`
+- `docs/intent-kb/evals/cases.jsonl`
+- `packages/intent-engine/src/normalize.ts`
+- `packages/intent-engine/src/interpreter.ts`
+- `docs/handoffs/**`
+
+Implement Tasks 2–3 in [LLM_CANDIDATE_OPTIMIZATION_PLAN.md](LLM_CANDIDATE_OPTIMIZATION_PLAN.md): make same-day inheritance explicit in the KB and add only the structurally guarded interpreter completion. It must retain clarification for a missing/range target date, missing clock, non-`reschedule_lesson` operation, or multiple matching lessons.
+
+## Fix rules and mandatory retest
+
+Fix may run all tests but must not create or modify `tests/**`, `playwright.config.ts`, `docs/testing/**`, `apps/**`, or `packages/contracts/**`.
+
+Before handing back to Test, run:
+
+```powershell
+node_modules\.bin\vitest.cmd run packages\intent-engine\test\interpreter.test.ts tests\api\execution-adapters.test.ts
 pnpm.cmd run test:integration
 pnpm.cmd run verify:build
 ```
+
+After those deterministic gates pass, Test will run Task 4's real-provider evaluation separately. No prompt, raw completion, API key, or Authorization header is recorded by this regression suite.

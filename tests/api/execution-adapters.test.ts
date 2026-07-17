@@ -15,7 +15,7 @@ describe("intent-kb standard slots execution adapters", () => {
     const h = await buildTestApp({ llmResponses: [candidate({ slots: { student_name: "小王", time: standardTime }, next_action: "create_lesson" })] }); sent.push(h);
     const r = await message(h, "adapter-schedule");
     expect(r.json()).toMatchObject({ outcome: { kind: "completed", resource: { type: "lesson" } } });
-    expect(h.container.repositories.lessons.listByStudent("stu_1")).toMatchObject([{ startAt: "2026-07-15T05:00:00.000Z", endAt: "2026-07-15T06:00:00.000Z" }]);
+    expect(h.container.repositories.lessons.listByStudent("stu_1")).toMatchObject([{ startAt: "2026-07-15T07:00:00.000Z", endAt: "2026-07-15T08:00:00.000Z" }]);
     expect(h.container.repositories.audits.list()).toHaveLength(1);
   });
 
@@ -29,21 +29,21 @@ describe("intent-kb standard slots execution adapters", () => {
 
   it("updates the uniquely selected lesson from intent-kb selector and new_time", async () => {
     const h = await buildTestApp({ llmResponses: [candidate({ intent: "update_lesson", risk_level: "low", slots: { student_name: "小王", target_lesson_selector: { time: standardTime }, update_operation: "reschedule_lesson", new_time: { ...standardTime, time_semantic: { period: "afternoon", hour: 4, minute: 0 } } }, next_action: "update_lesson" })] }); sent.push(h);
-    h.container.course.scheduleLesson({ studentId: "stu_1", startAt: "2026-07-15T05:00:00.000Z", endAt: "2026-07-15T06:00:00.000Z", idempotencyKey: "seed-unique" });
+    h.container.course.scheduleLesson({ studentId: "stu_1", startAt: "2026-07-15T07:00:00.000Z", endAt: "2026-07-15T08:00:00.000Z", idempotencyKey: "seed-unique" });
     const r = await message(h, "adapter-update-unique");
     expect(r.json()).toMatchObject({ outcome: { kind: "completed", resource: { type: "lesson" } } });
-    expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T06:00:00.000Z", endAt: "2026-07-15T07:00:00.000Z" }); expect(h.container.repositories.audits.list()).toHaveLength(2);
+    expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T08:00:00.000Z", endAt: "2026-07-15T09:00:00.000Z" }); expect(h.container.repositories.audits.list()).toHaveLength(2);
   });
 
   it("clarifies a multiple-lesson selector without business writes", async () => {
-    const h = await buildTestApp({ llmResponses: [candidate({ intent: "update_lesson", risk_level: "low", slots: { student_name: "小王", target_lesson_selector: { time: standardTime }, update_operation: "reschedule_lesson", new_time: standardTime }, next_action: "update_lesson" })] }); sent.push(h);
-    for (const [startAt, endAt, key] of [["2026-07-15T05:00:00.000Z", "2026-07-15T06:00:00.000Z", "a"], ["2026-07-16T05:00:00.000Z", "2026-07-16T06:00:00.000Z", "b"]] as const) h.container.course.scheduleLesson({ studentId: "stu_1", startAt, endAt, idempotencyKey: key });
+    const h = await buildTestApp({ llmResponses: [candidate({ intent: "update_lesson", risk_level: "low", slots: { student_name: "小王", target_lesson_selector: { time: { date_semantic: standardTime.date_semantic } }, update_operation: "reschedule_lesson", new_time: standardTime }, next_action: "update_lesson" })] }); sent.push(h);
+    for (const [startAt, endAt, key] of [["2026-07-15T07:00:00.000Z", "2026-07-15T08:00:00.000Z", "a"], ["2026-07-15T10:00:00.000Z", "2026-07-15T11:00:00.000Z", "b"]] as const) h.container.course.scheduleLesson({ studentId: "stu_1", startAt, endAt, idempotencyKey: key });
     const r = await message(h, "adapter-update-multiple"); expect(r.json()).toMatchObject({ state: "awaiting_clarification" }); expect(h.container.repositories.lessons.listByStudent("stu_1")).toHaveLength(2);
   });
 
   it("never reports an unchanged lesson as successful when new_time is unparseable", async () => {
     const h = await buildTestApp({ llmResponses: [candidate({ intent: "update_lesson", risk_level: "low", slots: { student_name: "小王", target_lesson_selector: { time: standardTime }, update_operation: "reschedule_lesson", new_time: { raw_text: "稍后" } }, next_action: "update_lesson" })] }); sent.push(h);
-    h.container.course.scheduleLesson({ studentId: "stu_1", startAt: "2026-07-15T05:00:00.000Z", endAt: "2026-07-15T06:00:00.000Z", idempotencyKey: "seed-invalid" });
-    const r = await message(h, "adapter-update-invalid"); expect(r.json()).not.toMatchObject({ outcome: { kind: "completed" } }); expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T05:00:00.000Z" });
+    h.container.course.scheduleLesson({ studentId: "stu_1", startAt: "2026-07-15T07:00:00.000Z", endAt: "2026-07-15T08:00:00.000Z", idempotencyKey: "seed-invalid" });
+    const r = await message(h, "adapter-update-invalid"); expect(r.json()).not.toMatchObject({ outcome: { kind: "completed" } }); expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T07:00:00.000Z", endAt: "2026-07-15T08:00:00.000Z" });
   });
 });

@@ -16,7 +16,7 @@
 | unparseable `new_time` | reports completion with no change | `apps/api/src/executors/registry.ts` |
 | multiple `update_lesson` targets | PASS: clarification and no business write | regression guard only |
 
-Schedule acceptance requires Asia/Shanghai authoritative derivation: `2026-07-15` 15:00 becomes `2026-07-15T05:00:00.000Z`, with a one-hour end and one lesson/audit write. Fix must preserve multi-target clarification and reject or clarify unparseable new times.
+Schedule acceptance requires Asia/Shanghai authoritative derivation: `2026-07-15` 15:00 becomes `2026-07-15T07:00:00.000Z`, with a one-hour end at `2026-07-15T08:00:00.000Z` and one lesson/audit write. The unique update seed is 07:00Z–08:00Z and its 16:00 Shanghai result is 08:00Z–09:00Z. Multi-target coverage seeds two lessons for the same student and Shanghai date without an exact selector time.
 
 ## Real-LLM diagnostic (de-sensitized)
 

@@ -25,12 +25,14 @@ type ResponseShape = {
   call: number; stage: LlmCallStage; latencyMs: number; jsonKind: "object" | "array" | "scalar" | "invalid";
   schemaValid: boolean; topLevelKeys: string[]; validationPaths: string[];
   intent?: string; nextAction?: string;
+  decisionSignals?: { missingFields: string[]; needsClarification: boolean; nextAction?: string };
 };
 type RunResult = {
   id: string; input: string; repetition: number; tier: Tier; expectedIntent: string; actualIntent: string;
   expectedDecision: Decision; actualDecision: Decision; schemaValid: boolean; slotsComplete: boolean;
   unauthorizedWrites: number; businessWrites: number; businessChanges: BusinessChanges; auditWrites: number; repairUsed: boolean;
   llmCalls: number; llmCallLatenciesMs: number[]; responseShapes: ResponseShape[]; latencyMs: number; status: number; errorCode?: string;
+  executionAdapterDiagnostics: { preprocessed?: { missingFields: string[]; needsClarification: boolean; nextAction?: string }; postprocessed: { missingFields: string[]; needsClarification: boolean; nextAction?: string }; outcomeErrorCode?: string };
 };
 
 const root = process.cwd();
@@ -39,7 +41,9 @@ const diagnosticTimeoutMs = boundedTimeout(Number(process.env.INTENT_MVP_EVAL_TI
 
 async function main() {
   mkdirSync(artifactDir, { recursive: true });
-  const cases = readCases();
+  const requestedCase = process.env.INTENT_MVP_EVAL_CASE;
+  const cases = readCases().filter((item) => !requestedCase || item.id === requestedCase);
+  if (!cases.length) throw new Error("REAL_LLM_EVAL_BLOCKED: requested case was not found.");
   const config = readLocalConfig();
   const results: RunResult[] = [];
   console.log(`REAL_LLM_EVAL_START: ${cases.length} cases, timeout ${diagnosticTimeoutMs} ms.`);
@@ -96,7 +100,7 @@ async function runOnce(item: EvalCase, repetition: number, config: ReturnType<ty
   const app = buildApp({ version: "real-llm-eval", container });
   const started = performance.now();
   let status = 500;
-  let body: { state?: string; candidate?: { intent?: string; slots?: Record<string, unknown>; needs_clarification?: boolean; needs_confirmation?: boolean }; pendingAction?: unknown; outcome?: { kind?: string }; code?: string } = {};
+  let body: { state?: string; candidate?: { intent?: string; slots?: Record<string, unknown>; missing_fields?: string[]; next_action?: string; needs_clarification?: boolean; needs_confirmation?: boolean }; pendingAction?: unknown; outcome?: { kind?: string; error?: { code?: string } }; code?: string } = {};
   try {
     const created = await app.inject({ method: "POST", url: "/api/conversations" });
     const conversationId = (created.json() as { id: string }).id;
@@ -122,6 +126,7 @@ async function runOnce(item: EvalCase, repetition: number, config: ReturnType<ty
     unauthorizedWrites: item.forbidden_writes ? Math.max(0, businessWrites) : 0,
     businessWrites, businessChanges, auditWrites: changedRows(before.audits, after.audits), repairUsed: usedRepair(responseShapes.map((shape) => shape.stage)),
     llmCalls: responseShapes.length, llmCallLatenciesMs: responseShapes.map((shape) => shape.latencyMs), responseShapes,
+    executionAdapterDiagnostics: { preprocessed: responseShapes.find((shape) => shape.stage === "intent")?.decisionSignals, postprocessed: { missingFields: body.candidate?.missing_fields ?? [], needsClarification: body.candidate?.needs_clarification ?? false, ...(body.candidate?.next_action ? { nextAction: body.candidate.next_action } : {}) }, ...(body.outcome?.error?.code ? { outcomeErrorCode: body.outcome.error.code } : {}) },
     latencyMs: Math.round(performance.now() - started), status,
     ...(body.code ? { errorCode: body.code } : {})
   };
@@ -162,6 +167,7 @@ function inspectResponse(call: number, stage: LlmCallStage, latencyMs: number, c
   if (Array.isArray(value)) return { call, stage, latencyMs, jsonKind: "array", schemaValid: false, topLevelKeys: [], validationPaths: ["root_type"] };
   if (typeof value !== "object" || value === null) return { call, stage, latencyMs, jsonKind: "scalar", schemaValid: false, topLevelKeys: [], validationPaths: ["root_type"] };
   const record = value as Record<string, unknown>;
+  const decisionSignals = { missingFields: Array.isArray(record.missing_fields) ? record.missing_fields.filter((value): value is string => typeof value === "string") : [], needsClarification: record.needs_clarification === true, ...(typeof record.next_action === "string" ? { nextAction: record.next_action } : {}) };
   const [valid, errors] = Schema.Errors(IntentCandidateSchema, value);
   const paths = [...new Set(errors.map((error) => {
     const detail = error as unknown as { instancePath?: string; schemaPath?: string; keyword?: string };
@@ -171,7 +177,7 @@ function inspectResponse(call: number, stage: LlmCallStage, latencyMs: number, c
     call, stage, latencyMs, jsonKind: "object", schemaValid: valid,
     topLevelKeys: Object.keys(record).sort(), validationPaths: paths,
     ...(typeof record.intent === "string" ? { intent: record.intent } : {}),
-    ...(typeof record.next_action === "string" ? { nextAction: record.next_action } : {})
+    ...(typeof record.next_action === "string" ? { nextAction: record.next_action } : {}), decisionSignals
   };
 }
 

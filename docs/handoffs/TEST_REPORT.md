@@ -18,6 +18,12 @@
 
 Schedule acceptance requires Asia/Shanghai authoritative derivation: `2026-07-15` 15:00 becomes `2026-07-15T05:00:00.000Z`, with a one-hour end and one lesson/audit write. Fix must preserve multi-target clarification and reject or clarify unparseable new times.
 
+## Real-LLM diagnostic (de-sensitized)
+
+The runner records only `missing_fields`, `needs_clarification`, `next_action` before and after API preprocessing, plus `outcome.error.code`; it records no prompt, raw response, Authorization header or API key.
+
+For `real-upl-001`, two of three real-provider runs entered clarification before preprocessing (`new course date`, then `original lesson time` plus `new course date`) and retained the same values after preprocessing. They made no business or audit writes. The third run returned HTTP 500 without an outcome error code. This is model-output variability, not evidence that the execution adapter converts a viable update candidate into clarification; it is not a Fix defect.
+
 ## Fix rules
 
 Fix may run all tests but must not modify `tests/**`, `playwright.config.ts`, `docs/testing/**`, `packages/contracts/**` or `docs/intent-kb/**`.

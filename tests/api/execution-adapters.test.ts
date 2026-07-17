@@ -13,6 +13,23 @@ function shanghaiRelativeDayTime(offsetDays: number, hour: number) {
   return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + offsetDays, hour - 8)).toISOString();
 }
 
+function staleUniqueLessonClarification() {
+  const tomorrow = { type: "relative_day", offset_days: 1 };
+  return candidate({
+    intent: "update_lesson", risk_level: "low",
+    slots: {
+      student_name: "小王",
+      target_lesson_selector: { time: { date_semantic: tomorrow } },
+      update_operation: "reschedule_lesson",
+      new_time: { date_semantic: tomorrow, time_semantic: { period: "afternoon", hour: 4, minute: 0 } }
+    },
+    missing_fields: ["target_lesson_selector.time.time_text"],
+    needs_clarification: true,
+    clarification_question: "请提供原课程的具体时刻。",
+    next_action: "ask_clarification"
+  });
+}
+
 async function message(h: Awaited<ReturnType<typeof buildTestApp>>, key: string) {
   const created = await h.app.inject({ method: "POST", url: "/api/conversations" });
   return h.app.inject({ method: "POST", url: `/api/conversations/${created.json().id}/messages`, payload: { text: "deterministic adapter case", idempotencyKey: key } });
@@ -44,6 +61,21 @@ describe("intent-kb standard slots execution adapters", () => {
     expect(h.container.repositories.lessons.listByStudent("stu_1")[0]).toMatchObject({ startAt: "2026-07-15T08:00:00.000Z", endAt: "2026-07-15T09:00:00.000Z" }); expect(h.container.repositories.auditLogs.list()).toHaveLength(2);
   });
 
+  it("executes after unique lesson resolution despite the stale real-upl clarification", async () => {
+    const h = await buildTestApp({ llmResponses: [staleUniqueLessonClarification()] });
+    sent.push(h);
+    h.container.course.scheduleLesson({
+      studentId: "stu_1", startAt: shanghaiRelativeDayTime(1, 15), endAt: shanghaiRelativeDayTime(1, 16), idempotencyKey: "seed-stale-unique"
+    });
+    const beforeAudits = h.container.repositories.auditLogs.list().length;
+
+    const r = await message(h, "adapter-update-stale-unique");
+
+    expect(r.json()).toMatchObject({ outcome: { kind: "completed", resource: { type: "lesson" } } });
+    expect(h.container.repositories.lessons.listByStudent("stu_1")).toMatchObject([{ startAt: shanghaiRelativeDayTime(1, 16), endAt: shanghaiRelativeDayTime(1, 17) }]);
+    expect(h.container.repositories.auditLogs.list()).toHaveLength(beforeAudits + 1);
+  });
+
   it("clarifies a multiple-lesson selector without business writes", async () => {
     const h = await buildTestApp({ llmResponses: [candidate({ intent: "update_lesson", risk_level: "low", slots: { student_name: "小王", target_lesson_selector: { time: { date_semantic: standardTime.date_semantic } }, update_operation: "reschedule_lesson", new_time: standardTime }, next_action: "update_lesson" })] }); sent.push(h);
     for (const [startAt, endAt, key] of [["2026-07-15T07:00:00.000Z", "2026-07-15T08:00:00.000Z", "a"], ["2026-07-15T10:00:00.000Z", "2026-07-15T11:00:00.000Z", "b"]] as const) h.container.course.scheduleLesson({ studentId: "stu_1", startAt, endAt, idempotencyKey: key });
@@ -51,17 +83,7 @@ describe("intent-kb standard slots execution adapters", () => {
   });
 
   it("retains clarification for an inherited Shanghai date that matches multiple lessons", async () => {
-    const relativeTomorrow = { type: "relative_day", offset_days: 1 };
-    const h = await buildTestApp({ llmResponses: [candidate({
-      intent: "update_lesson", risk_level: "low",
-      slots: {
-        student_name: "小王",
-        target_lesson_selector: { time: { date_semantic: relativeTomorrow } },
-        update_operation: "reschedule_lesson",
-        new_time: { time_semantic: { period: "afternoon", hour: 4, minute: 0 } }
-      },
-      next_action: "resolve_target_lesson"
-    })] });
+    const h = await buildTestApp({ llmResponses: [staleUniqueLessonClarification()] });
     sent.push(h);
     const firstStart = shanghaiRelativeDayTime(1, 15);
     const secondStart = shanghaiRelativeDayTime(1, 17);

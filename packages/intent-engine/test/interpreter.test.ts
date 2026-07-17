@@ -29,6 +29,27 @@ const validCandidate = {
   risk_level: "critical"
 };
 
+const sameDayLessonRescheduleCandidate = {
+  intent: "update_lesson",
+  confidence: 0.9,
+  reason: "用户要把明天的小王课程改到下午四点",
+  slots: {
+    student_name: "小王",
+    target_lesson_selector: {
+      time: { date_semantic: { type: "relative_day", offset_days: 1 } }
+    },
+    update_operation: "reschedule_lesson",
+    new_time: { time_semantic: { period: "afternoon", hour: 4, minute: 0 } }
+  },
+  missing_fields: ["新日期"],
+  needs_clarification: true,
+  clarification_question: "请补充新课程日期。",
+  needs_confirmation: false,
+  confirmation_question: null,
+  next_action: "ask_clarification",
+  risk_level: "low"
+};
+
 describe("intent interpreter", () => {
   it("uses a payload accepted by the frozen intent candidate contract", () => {
     expect(Schema.Check(IntentCandidateSchema, validCandidate)).toBe(true);
@@ -67,6 +88,51 @@ describe("intent interpreter", () => {
     expect(llm.requests).toHaveLength(1);
     expect(llm.requests[0]?.system).toContain("安全策略");
     expect(llm.requests[0]?.user).toContain("给小王明天下午三点安排一节课");
+  });
+
+  it("completes an unambiguous same-day lesson reschedule candidate", async () => {
+    const interpreter = createIntentInterpreter({
+      kb,
+      llm: new FakeLlmClient([JSON.stringify(sameDayLessonRescheduleCandidate)])
+    });
+
+    await expect(interpreter.interpret({
+      conversationId: "conversation-same-day-reschedule",
+      text: "把小王明天的课改到下午四点"
+    })).resolves.toMatchObject({
+      missing_fields: [],
+      needs_clarification: false,
+      clarification_question: null,
+      next_action: "resolve_target_lesson",
+      slots: {
+        new_time: {
+          date_semantic: { type: "relative_day", offset_days: 1 }
+        }
+      }
+    });
+  });
+
+  it.each([
+    ["no target date", { target_lesson_selector: { time: {} } }],
+    ["target date range", { target_lesson_selector: { time: { date_semantic: { type: "date_range" } } } }],
+    ["no new clock", { new_time: {} }],
+    ["not rescheduling", { update_operation: "update_lesson_note" }]
+  ])("does not complete %s", async (_name, slotsPatch) => {
+    const interpreter = createIntentInterpreter({
+      kb,
+      llm: new FakeLlmClient([JSON.stringify({
+        ...sameDayLessonRescheduleCandidate,
+        slots: { ...sameDayLessonRescheduleCandidate.slots, ...slotsPatch }
+      })])
+    });
+
+    await expect(interpreter.interpret({
+      conversationId: `conversation-unsafe-${_name}`,
+      text: "把小王明天的课改到下午四点"
+    })).resolves.toMatchObject({
+      needs_clarification: true,
+      next_action: "ask_clarification"
+    });
   });
 
   it("repairs an invalid LLM payload once then reports LLM_INVALID_RESPONSE", async () => {

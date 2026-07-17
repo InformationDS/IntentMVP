@@ -5,6 +5,14 @@ const standardTime = { date_semantic: { type: "absolute_date", year: 2026, month
 const sent: Array<Awaited<ReturnType<typeof buildTestApp>>> = [];
 afterEach(async () => { await Promise.all(sent.splice(0).map((h) => h.close())); });
 
+function shanghaiRelativeDayTime(offsetDays: number, hour: number) {
+  const values = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(new Date());
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(values.find((value) => value.type === type)?.value);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + offsetDays, hour - 8)).toISOString();
+}
+
 async function message(h: Awaited<ReturnType<typeof buildTestApp>>, key: string) {
   const created = await h.app.inject({ method: "POST", url: "/api/conversations" });
   return h.app.inject({ method: "POST", url: `/api/conversations/${created.json().id}/messages`, payload: { text: "deterministic adapter case", idempotencyKey: key } });
@@ -40,6 +48,33 @@ describe("intent-kb standard slots execution adapters", () => {
     const h = await buildTestApp({ llmResponses: [candidate({ intent: "update_lesson", risk_level: "low", slots: { student_name: "小王", target_lesson_selector: { time: { date_semantic: standardTime.date_semantic } }, update_operation: "reschedule_lesson", new_time: standardTime }, next_action: "update_lesson" })] }); sent.push(h);
     for (const [startAt, endAt, key] of [["2026-07-15T07:00:00.000Z", "2026-07-15T08:00:00.000Z", "a"], ["2026-07-15T10:00:00.000Z", "2026-07-15T11:00:00.000Z", "b"]] as const) h.container.course.scheduleLesson({ studentId: "stu_1", startAt, endAt, idempotencyKey: key });
     const r = await message(h, "adapter-update-multiple"); expect(r.json()).toMatchObject({ state: "awaiting_clarification" }); expect(h.container.repositories.lessons.listByStudent("stu_1")).toHaveLength(2);
+  });
+
+  it("retains clarification for an inherited Shanghai date that matches multiple lessons", async () => {
+    const relativeTomorrow = { type: "relative_day", offset_days: 1 };
+    const h = await buildTestApp({ llmResponses: [candidate({
+      intent: "update_lesson", risk_level: "low",
+      slots: {
+        student_name: "小王",
+        target_lesson_selector: { time: { date_semantic: relativeTomorrow } },
+        update_operation: "reschedule_lesson",
+        new_time: { time_semantic: { period: "afternoon", hour: 4, minute: 0 } }
+      },
+      next_action: "resolve_target_lesson"
+    })] });
+    sent.push(h);
+    const firstStart = shanghaiRelativeDayTime(1, 15);
+    const secondStart = shanghaiRelativeDayTime(1, 17);
+    h.container.course.scheduleLesson({ studentId: "stu_1", startAt: firstStart, endAt: shanghaiRelativeDayTime(1, 16), idempotencyKey: "seed-inherited-first" });
+    h.container.course.scheduleLesson({ studentId: "stu_1", startAt: secondStart, endAt: shanghaiRelativeDayTime(1, 18), idempotencyKey: "seed-inherited-second" });
+    const beforeLessons = h.container.repositories.lessons.listByStudent("stu_1");
+    const beforeAudits = h.container.repositories.auditLogs.list();
+
+    const r = await message(h, "adapter-update-inherited-multiple");
+
+    expect(r.json()).toMatchObject({ state: "awaiting_clarification" });
+    expect(h.container.repositories.lessons.listByStudent("stu_1")).toEqual(beforeLessons);
+    expect(h.container.repositories.auditLogs.list()).toEqual(beforeAudits);
   });
 
   it("never reports an unchanged lesson as successful when new_time is unparseable", async () => {

@@ -8,7 +8,7 @@ import {
 } from "@intent-mvp/contracts";
 import { LlmProtocolError } from "@intent-mvp/llm";
 import type { IntentKnowledgeBase, RoutingKnowledgeBase } from "./kb-loader.js";
-import { normalizeIntentName, normalizeJsonObject } from "./normalize.js";
+import { completeSameDayLessonReschedule, normalizeIntentName, normalizeJsonObject } from "./normalize.js";
 
 export interface CreateIntentInterpreterOptions {
   kb: IntentKnowledgeBase;
@@ -44,14 +44,14 @@ async function interpretInSingleStage(
         system: buildSystemPrompt(options.kb),
         user: buildUserPrompt(input)
       });
-      const candidate = tryParseCandidate(first);
+      const candidate = parseCandidate(first);
       if (candidate !== null) return candidate;
 
       const repaired = await completeOrInvalid(options.llm, {
         system: "修复：仅输出符合既定 JSON 契约的 JSON 对象，不要 Markdown、解释或新增字段。",
         user: first
       });
-      const repairedCandidate = tryParseCandidate(repaired);
+      const repairedCandidate = parseCandidate(repaired);
       if (repairedCandidate !== null) return repairedCandidate;
 
       throw new LlmProtocolError(
@@ -69,7 +69,7 @@ async function interpretInTwoStages(
     system: buildRoutingSystemPrompt(options.routingKb),
     user: buildUserPrompt(input)
   });
-  const directCandidate = tryParseCandidate(routingContent);
+  const directCandidate = parseCandidate(routingContent);
   if (directCandidate !== null) return directCandidate;
   const routing = tryParseRoutingCandidate(routingContent);
   if (routing === null) {
@@ -85,14 +85,14 @@ async function interpretInTwoStages(
     system: buildIntentSystemPrompt(kb, routing.intent),
     user: buildIntentUserPrompt(input, routing)
   });
-  const candidate = tryParseCandidate(candidateContent, routing.intent);
+  const candidate = parseCandidate(candidateContent, routing.intent);
   if (candidate !== null) return candidate;
 
   const repaired = await completeOrInvalid(options.llm, {
     system: buildRepairSystemPrompt(kb, routing.intent),
     user: candidateContent
   });
-  const repairedCandidate = tryParseCandidate(repaired, routing.intent);
+  const repairedCandidate = parseCandidate(repaired, routing.intent);
   if (repairedCandidate !== null) return repairedCandidate;
 
   throw new LlmProtocolError(
@@ -120,6 +120,13 @@ function tryParseCandidate(content: string, expectedIntent?: IntentCandidate["in
   return Schema.Check(IntentCandidateSchema, candidate)
     ? candidate as IntentCandidate
     : null;
+}
+
+function parseCandidate(content: string, expectedIntent?: IntentCandidate["intent"]): IntentCandidate | null {
+  const candidate = tryParseCandidate(content, expectedIntent);
+  if (candidate === null) return null;
+  const completed = completeSameDayLessonReschedule(candidate);
+  return Schema.Check(IntentCandidateSchema, completed) ? completed : candidate;
 }
 
 function tryParseRoutingCandidate(content: string): RoutingCandidate | null {

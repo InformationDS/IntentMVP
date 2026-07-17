@@ -24,6 +24,8 @@ The runner records only `missing_fields`, `needs_clarification`, `next_action` b
 
 For `real-upl-001`, two of three real-provider runs entered clarification before preprocessing (`new course date`, then `original lesson time` plus `new course date`) and retained the same values after preprocessing. They made no business or audit writes. The third run returned HTTP 500 without an outcome error code. This is model-output variability, not evidence that the execution adapter converts a viable update candidate into clarification; it is not a Fix defect.
 
+`real-can-001` initially used an expired fixed target time (2026-07-15 13:00 Shanghai), which could not match the runtime-relative “tomorrow 15:00” selector. The fixture now derives tomorrow 15:00–16:00 in `Asia/Shanghai` at runtime. Its three-case retest returned `cancel_lesson` → confirmation every time, transitioned `resolve_target_lesson` to `confirm_cancel_lesson`, and made zero business/audit writes. This is a closed Test fixture issue, not a production defect.
+
 ## Fix rules
 
 Fix may run all tests but must not modify `tests/**`, `playwright.config.ts`, `docs/testing/**`, `packages/contracts/**` or `docs/intent-kb/**`.

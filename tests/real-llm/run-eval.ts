@@ -137,12 +137,19 @@ function seedFixture(repositories: ReturnType<typeof createContainer>["repositor
   repositories.students.create({ id: "stu_wang", name: "小王", createdAt: now, updatedAt: now });
   repositories.exerciseLibrary.create({ id: "exercise_squat", name: "深蹲", aliases: ["杠铃深蹲"], bodyParts: ["leg"], active: true, createdAt: now, updatedAt: now });
   if (["update_lesson", "cancel_lesson"].includes(item.expected_intent)) {
-    repositories.lessons.create({ id: "lesson_target", studentId: "stu_wang", startAt: "2026-07-15T05:00:00.000Z", endAt: "2026-07-15T06:00:00.000Z", status: "scheduled", createdAt: now, updatedAt: now });
+    const startAt = tomorrowShanghaiAt(15);
+    repositories.lessons.create({ id: "lesson_target", studentId: "stu_wang", startAt, endAt: new Date(new Date(startAt).getTime() + 60 * 60_000).toISOString(), status: "scheduled", createdAt: now, updatedAt: now });
   }
   if (item.expected_intent === "update_training_record") {
     repositories.trainingRecords.create({ id: "training_target", studentId: "stu_wang", trainingDate: "2026-07-14", bodyParts: ["leg"], bodyPartsSource: "exercise_library", createdAt: now, updatedAt: now });
     repositories.trainingExercises.create({ id: "training_exercise_target", trainingRecordId: "training_target", standardExerciseId: "exercise_squat", rawText: "深蹲65kg 5组5次", rawName: "深蹲", weight: 65, weightUnit: "kg", sets: 5, reps: 5, repsText: "5", note: null, matchStatus: "matched", exerciseCandidates: [], position: 0, version: 1, createdAt: now, updatedAt: now });
   }
+}
+
+function tomorrowShanghaiAt(hour: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const value = (type: string) => Number(parts.find((part) => part.type === type)!.value);
+  return new Date(Date.UTC(value("year"), value("month") - 1, value("day") + 1, hour - 8, 0, 0)).toISOString();
 }
 
 function snapshot(db: ReturnType<typeof openDatabase>): Snapshot {

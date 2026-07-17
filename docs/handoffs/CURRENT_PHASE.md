@@ -1,16 +1,15 @@
-phase: READY_FOR_RETEST
+phase: TEST_EVIDENCE_REVIEW
 owner: test
 branch: codex/rebuild-intent-mvp
-previous_owner: test
+previous_owner: fix
 tested_production_commit: a1109c9
 test_asset_commit: f099f32
 fix_handoff: docs/handoffs/FIX_HANDOFF.md
-fix_start_commit: 55ee382
-fix_end_commit: a1109c9
 real_llm_execution:
   required_environment: system process with outbound network permission
-  current_status: deterministic same-day update completion fixed; real-provider retest pending
-  retest_command: INTENT_MVP_EVAL_TIMEOUT_MS=60000 pnpm.cmd run eval:real-llm
+  current_status: real-upl-001 executed three times; two execute and one model-origin clarification
+  evaluated_commit: e71c553
+  provider_timeout_ms: 60000
   forbidden_environment: restricted sandbox without provider egress
 allowed_changes:
   - tests/**

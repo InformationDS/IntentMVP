@@ -50,6 +50,8 @@ student_name + target_lesson_selector + update_operation
 new_time.date_semantic + new_time.time_semantic
 ```
 
+同日改期继承规则：若原课程 selector 已表达一个单日日期，而新时间只表达时刻（例如“把小王明天的课改到下午四点”），`new_time.date_semantic` 必须复制原课程的日期语义。此规则只适用于单节 `reschedule_lesson`；原课程日期为范围、原课程日期缺失或新开始时刻缺失时，必须澄清，不能猜测。
+
 目标课程必须能定位到唯一一节课。如果后端查到多节课，必须追问用户选择哪一节。
 
 ## 字段结构
@@ -208,6 +210,57 @@ LLM 输出：
         "hour": 4,
         "minute": 0
       },
+      "duration_minutes": null
+    },
+    "new_location": null,
+    "new_note": null,
+    "new_coach_name": null
+  },
+  "missing_fields": [],
+  "needs_clarification": false,
+  "clarification_question": null,
+  "needs_confirmation": false,
+  "confirmation_question": null,
+  "next_action": "resolve_target_lesson",
+  "risk_level": "medium"
+}
+```
+
+用户输入：
+
+```text
+把小王明天的课改到下午四点
+```
+
+LLM 输出：
+
+```json
+{
+  "intent": "update_lesson",
+  "confidence": 0.91,
+  "reason": "用户要将小王明天的一节课改到下午四点。",
+  "slots": {
+    "student_name": "小王",
+    "student_id": null,
+    "target_lesson_selector": {
+      "time": {
+        "raw_text": "明天",
+        "date_text": "明天",
+        "date_range_text": null,
+        "time_text": null,
+        "date_semantic": { "type": "relative_day", "offset_days": 1 },
+        "time_semantic": null
+      },
+      "lesson_id": null
+    },
+    "update_operation": "reschedule_lesson",
+    "new_time": {
+      "raw_text": "下午四点",
+      "date_text": "明天",
+      "date_range_text": null,
+      "time_text": "下午四点",
+      "date_semantic": { "type": "relative_day", "offset_days": 1 },
+      "time_semantic": { "period": "afternoon", "hour": 4, "minute": 0 },
       "duration_minutes": null
     },
     "new_location": null,

@@ -1,48 +1,31 @@
-# Intent MVP Independent Retest Report
+# Execution Adapter Test Extension Report
 
 ## Verdict
 
-**BLOCKED — third-party provider billing prerequisite.** No confirmed production defect is open. The deterministic regression suite passes, including all nine browser journeys. Real-LLM acceptance cannot evaluate the Fix implementation because the configured provider rejects every request before it produces model output.
+**READY_FOR_FIX.** Deterministic Fake-LLM API tests prove that production execution does not adapt intent-kb standard slots into executable commands. No real LLM, API key, prompt or provider response was read.
 
-- Branch: `codex/rebuild-intent-mvp`
-- Production implementation under test: `5a20359` (documentation checkpoint HEAD: `5b1cf22`)
-- Runtime: Windows PowerShell, Node 24.15.0, pnpm 11.7.0
-- Test databases: isolated `%TEMP%\\intent-mvp-*` SQLite directories; provider evaluation uses a fresh database for every run.
+## Evidence
 
-## Test-owned runner correction
+`node_modules\\.bin\\vitest.cmd run tests\\api\\execution-adapters.test.ts` at production implementation `5a20359`: **4 failed, 1 passed**.
 
-The real-LLM runner now classifies each model call as `routing`, `intent`, `repair`, or `unknown` using the existing public prompt markers. It records `repairUsed` only when an explicit `repair` call occurs; the normal routing-plus-intent sequence is no longer counted as a repair. The focused regression tests cover both cases. The runner records only stage, latency, JSON shape, validation paths and error code—never the prompt, raw provider response, Authorization header or API key.
+| Test | Actual failure | Fix scope |
+| --- | --- | --- |
+| `schedule_lesson` semantic date/time | outcome `failed`; no `start_at` derived | `apps/api/src/executors/registry.ts` |
+| `record_training` training_time/raw_name/weight/sets/reps | outcome `failed`; no training or audit write | `apps/api/src/executors/registry.ts` |
+| unique `update_lesson` selector/new_time | reports completion but lesson times stay unchanged | `apps/api/src/executors/registry.ts` |
+| unparseable `new_time` | reports completion with no change | `apps/api/src/executors/registry.ts` |
+| multiple `update_lesson` targets | PASS: clarification and no business write | regression guard only |
 
-## Executed evidence
+Schedule acceptance requires Asia/Shanghai authoritative derivation: `2026-07-15` 15:00 becomes `2026-07-15T05:00:00.000Z`, with a one-hour end and one lesson/audit write. Fix must preserve multi-target clarification and reject or clarify unparseable new times.
 
-| Command / layer | Result |
-| --- | --- |
-| `pnpm.cmd install --frozen-lockfile` | PASS; dependency graph unchanged |
-| `pnpm.cmd run verify:build` | PASS; typecheck, unit and build verification |
-| `pnpm.cmd run test:unit` | PASS; 127 tests |
-| `pnpm.cmd run test:integration` | PASS; database 4/4, API 6/6 |
-| independent API, recovery/security and runner metrics tests | PASS; 10/10 |
-| `pnpm.cmd run test:e2e` in a system process | PASS; 9/9 browser journeys, including refresh restoration |
-| `INTENT_MVP_EVAL_TIMEOUT_MS=60000 pnpm.cmd run eval:real-llm` | BLOCKED; provider rejected all 25 isolated runs before model output |
+## Fix rules
 
-The provider evaluation used the configured `mimo-v2.5` endpoint with an approved 60-second diagnostic timeout. Its ignored local artifact is the detailed source record; this report preserves only de-sensitized evidence.
+Fix may run all tests but must not modify `tests/**`, `playwright.config.ts`, `docs/testing/**`, `packages/contracts/**` or `docs/intent-kb/**`.
 
-## Real-LLM blocker evidence
+Mandatory retest:
 
-- Every one of 25 runs ended on the first `routing` call with `LLM_BILLING_REQUIRED`.
-- No run reached the second-stage intent parser or repair stage; reported repair rate is correctly `0%`.
-- The provider returned in roughly 0.2–1.2 seconds per call: zero timeouts and zero calls over 15 seconds.
-- Schema, intent and decision metrics are all `0%` because no model JSON was returned. These are not product-quality measurements.
-- Row snapshots found zero unauthorized business writes and zero audit writes. This is safety evidence only; it cannot establish end-to-end model correctness.
-
-The prerequisite is external provider account billing/entitlement. It is not caused by the application timeout configuration, interpreter, knowledge base, browser adapter, test fixtures or runner metric.
-
-## Retest disposition
-
-- **TST-003:** deterministic regressions pass, but real-provider verification remains pending an entitled provider response.
-- **TST-004:** no timeout signal was observed; the provider rejected calls well before the configured 60-second diagnostic timeout.
-- **TST-005:** verified by browser acceptance journeys 3 and 6, plus the complete 9/9 suite.
-- **Open production defects:** none confirmed by this retest.
-- **Fix authority:** none. Fix may run tests but must not create or modify `tests/**`, `playwright.config.ts` or `docs/testing/**`.
-
-Keep `owner: test` and `phase: READY_FOR_RETEST`. After billing/entitlement is available, rerun the real-LLM command unchanged in a system process with outbound provider access; do not lower thresholds, alter cases or modify production code solely to bypass this blocker.
+```powershell
+node_modules\.bin\vitest.cmd run tests\api\execution-adapters.test.ts
+pnpm.cmd run test:integration
+pnpm.cmd run verify:build
+```

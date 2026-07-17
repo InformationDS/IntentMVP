@@ -1,5 +1,5 @@
-phase: READY_FOR_RETEST
-owner: test
+phase: READY_FOR_FIX
+owner: fix
 branch: codex/rebuild-intent-mvp
 previous_owner: fix
 tested_production_commit: 5a20359
@@ -13,11 +13,12 @@ real_llm_execution:
   retest_command: INTENT_MVP_EVAL_TIMEOUT_MS=60000 pnpm.cmd run eval:real-llm
   forbidden_environment: restricted sandbox without provider egress
 allowed_changes:
+  - apps/api/src/executors/registry.ts
+  - docs/handoffs/**
+blocked_changes:
   - tests/**
   - playwright.config.ts
   - docs/testing/**
-  - docs/handoffs/**
-blocked_changes:
   - apps/**
   - packages/**
   - packages/contracts/**
